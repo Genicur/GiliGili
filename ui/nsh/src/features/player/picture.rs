@@ -98,7 +98,7 @@ impl Player {
         }
     }
 
-    pub(super) fn can_stage_pinch(self) -> bool {
+    pub(super) fn can_stage_touch(self) -> bool {
         self.shell.policy_untracked().touch_gestures_enabled()
             && !self.audio_only()
             && !self.shell.in_pip.get_untracked()
@@ -109,7 +109,7 @@ impl Player {
     }
 
     pub(super) fn handle_pinch(self, action: PinchAction) {
-        if !self.can_stage_pinch() {
+        if !self.can_stage_touch() {
             return;
         }
         self.shell.note_touch_input();

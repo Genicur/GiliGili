@@ -31,7 +31,7 @@ use nsh_core::element::ImageSrc;
 use super::*;
 use crate::{
     layouts::detail::{Layout, StageHeightMode},
-    policy::{PhoneOrientation, UiFamily},
+    policy::UiFamily,
 };
 use comments::{Discussion, Interaction, Tool as CommentTool};
 use kit::{
@@ -1509,52 +1509,25 @@ impl Details {
                 untracked(|| this.load_online_viewers());
             });
         }
-        let last_orientation = stored(None);
-        effect(move || {
-            let policy = this.shell.policy();
-            let can_rotate = this.shell.can_rotate.get();
-            if lifecycle() == Lifecycle::Background || this.shell.in_pip.get() {
-                return;
-            }
-            let Some(orientation) = policy.phone_orientation() else {
-                return;
-            };
-            let previous = last_orientation.replace(Some(orientation));
-            if previous == Some(orientation) {
-                return;
-            }
-            let manual = this.shell.take_manual_rotation();
-            untracked(|| {
-                if manual
-                    || this.player.audio_only()
-                    || keyboard_height().0 > policy.safe_area.bottom
-                    || !policy.follows_rotation(can_rotate, this.player.inline_aspect())
-                {
+        output::follow_rotation(
+            shell,
+            move || this.player.inline_aspect(),
+            move |full| {
+                if this.player.audio_only() || this.player.is_fullscreen_untracked() == full {
                     return;
                 }
-                match orientation {
-                    PhoneOrientation::Landscape => {
-                        if !this.player.is_fullscreen_untracked()
-                            && !this.player.has_error_untracked()
-                            && !this.modal_open()
-                        {
-                            this.player.set_full(true);
-                        }
+                if full {
+                    if !this.player.has_error_untracked() && !this.modal_open() {
+                        this.player.set_full(true);
                     }
-                    PhoneOrientation::Portrait => {
-                        if previous.is_some()
-                            && this.player.is_fullscreen_untracked()
-                            && !this.shell.orientation_locked_untracked()
-                            && !this.player.is_locked_untracked()
-                            && !this.player.showing_story()
-                            && !this.player.downloading.get_untracked()
-                        {
-                            this.player.set_full(false);
-                        }
-                    }
+                } else if !this.player.is_locked_untracked()
+                    && !this.player.showing_story()
+                    && !this.player.downloading.get_untracked()
+                {
+                    this.player.set_full(false);
                 }
-            });
-        });
+            },
+        );
         if tablet_upload {
             this.observe_split(sidebar);
             effect(move || {

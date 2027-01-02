@@ -139,9 +139,9 @@ public final class WindowRotation {
         if (mode == null) return ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
         return switch (mode) {
             case "toggle" -> currentOrientation == Configuration.ORIENTATION_PORTRAIT
-                    ? ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                    ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                     : ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT;
-            case "landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE;
+            case "landscape" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
             case "portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT;
             case "lock" -> ActivityInfo.SCREEN_ORIENTATION_LOCKED;
             default -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
@@ -149,7 +149,10 @@ public final class WindowRotation {
     }
 
     public boolean request(String mode) {
-        if (isReleaseMode(mode)) {
+        if ("unlock".equals(mode) && locked && shouldFollowLandscape()) {
+            locked = false;
+            mode = "landscape";
+        } else if (isReleaseMode(mode)) {
             release();
             return true;
         }
@@ -170,8 +173,10 @@ public final class WindowRotation {
         hold = null;
         if (returning) {
             hold = Hold.RETURN_PORTRAIT;
+        } else if (locked && next == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+            next = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
         } else if (!locked && host.canDetectOrientation() && host.autoRotateEnabled()) {
-            hold = next == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE ? Hold.LANDSCAPE : Hold.PORTRAIT;
+            hold = next == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE ? Hold.LANDSCAPE : Hold.PORTRAIT;
         }
         lastPhysicalDegrees = OrientationEventListener.ORIENTATION_UNKNOWN;
         host.setRequestedOrientation(next);
@@ -182,7 +187,23 @@ public final class WindowRotation {
     public void onFullscreenChanged(boolean fullscreen) {
         if (fullscreen) {
             if (isReturningToPortrait()) release();
+            syncLandscape();
         } else if (!isReturningToPortrait()) {
+            release();
+        }
+    }
+
+    private boolean shouldFollowLandscape() {
+        return available() && host.configuration().orientation == Configuration.ORIENTATION_LANDSCAPE
+                && !host.autoRotateEnabled();
+    }
+
+    public void syncLandscape() {
+        if (locked || hold != null) return;
+        if (previous == null && shouldFollowLandscape()) {
+            request("landscape");
+        } else if (previous != null && host.requestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                && host.autoRotateEnabled()) {
             release();
         }
     }

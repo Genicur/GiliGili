@@ -589,7 +589,7 @@ impl Player {
                 Some(Vertical::Level(level)) => level.cancel(self),
                 Some(Vertical::Caption(_)) => self.caption_preview.set(None),
                 Some(Vertical::Details(_)) => self.finish_details(true),
-                None => {}
+                Some(Vertical::Fullscreen(_)) | None => {}
             }
         }
         if self.scrub.get_untracked().is_none() {
@@ -661,7 +661,7 @@ impl Player {
                 }
                 return;
             }
-            if !self.can_stage_pinch() {
+            if !self.can_stage_touch() {
                 self.end_sample();
                 guide.gesture.replace(ActiveGesture::PinchCooldown);
                 return;
@@ -753,7 +753,12 @@ impl Player {
                             && !self.has_error_untracked())
                         .then(|| Vertical::Details(untracked(|| self.detail_fraction())))
                     })
-                    .or_else(|| self.start_level(fraction, height).map(Vertical::Level));
+                    .or_else(|| self.start_level(fraction, height).map(Vertical::Level))
+                    .or_else(|| {
+                        output::FullscreenSwipe::start(point, fraction)
+                            .filter(|_| self.can_stage_touch() && !self.selecting())
+                            .map(Vertical::Fullscreen)
+                    });
                 ActiveGesture::Pending {
                     id: point.id,
                     x: point.page.x.0,
@@ -800,7 +805,7 @@ impl Player {
                 Some(Vertical::Level(level)) => level.update(self, dy),
                 Some(Vertical::Caption(drag)) => drag.update(self, dy),
                 Some(Vertical::Details(start)) => self.drag_details(*start, dy),
-                None => {}
+                Some(Vertical::Fullscreen(_)) | None => {}
             }
         }
         if event.phase == TouchPhase::End {
@@ -812,6 +817,16 @@ impl Player {
                     Some(Vertical::Level(level)) => level.finish(self),
                     Some(Vertical::Caption(_)) => self.finish_caption_drag(),
                     Some(Vertical::Details(_)) => self.finish_details(false),
+                    Some(Vertical::Fullscreen(swipe)) => {
+                        if self.can_stage_touch() && !self.selecting() {
+                            swipe.finish(
+                                point,
+                                self.shell,
+                                self.is_fullscreen_untracked(),
+                                |yes| self.set_full(yes),
+                            );
+                        }
+                    }
                     None => {}
                 }
             }
@@ -1160,6 +1175,7 @@ fn watched_spans(ranges: &[TimeRange], duration: f64, pixels: f32) -> Vec<timeli
 
 #[derive(Clone, Copy)]
 enum Vertical {
+    Fullscreen(output::FullscreenSwipe),
     Details(f32),
     Level(levels::Drag),
     Caption(caption_drag::Drag),

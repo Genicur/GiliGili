@@ -3159,6 +3159,57 @@ where
 }
 
 #[test]
+fn phone_center_swipe_switches_fullscreen_only_on_release() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("label:进入全屏")?;
+    ui.send_host_event("test.active", json!(true))?;
+    let player = ui.screen().id("id:native-player")?;
+    let swipe = |ui: &mut Headless, moves: &[(f32, f32)], end: TouchAction| {
+        let size = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("stage")?
+            .bounds
+            .size;
+        let x = size.width * 0.5;
+        let y = size.height * 0.5;
+        let mut actions = vec![TouchAction::Down {
+            target: "id:player-stage".into(),
+            position: Some(point(x, y)),
+        }];
+        actions.extend(moves.iter().map(|&(dx, dy)| TouchAction::Move {
+            position: point(x + px(dx), y + px(dy)),
+        }));
+        actions.push(end);
+        ui.touch(&[TouchPointer::new(1, actions)])
+    };
+    log.lock().unwrap().clear();
+    swipe(&mut ui, &[(0., 80.)], TouchAction::Cancel)?;
+    swipe(&mut ui, &[(0., 80.), (0., 22.)], TouchAction::Up)?;
+    swipe(&mut ui, &[(72., 80.)], TouchAction::Up)?;
+    swipe(&mut ui, &[(0., -80.)], TouchAction::Up)?;
+    assert!(log.lock().unwrap().is_empty());
+    swipe(&mut ui, &[(0., 80.)], TouchAction::Up)?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    swipe(&mut ui, &[(0., 80.)], TouchAction::Up)?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+    swipe(&mut ui, &[(0., -80.)], TouchAction::Up)?;
+    ui.wait_for("label:进入全屏")?;
+    assert_eq!(ui.screen().id("id:native-player")?, player);
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            ("fullscreen".into(), json!(true)),
+            ("rotate".into(), json!("landscape")),
+            ("rotate".into(), json!("return_portrait")),
+            ("fullscreen".into(), json!(false)),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn phone_rotation_follows_screen_across_layout_breakpoints() -> Result<(), String> {
     let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(320., 568., 320)?;
     ui.wait_for("label:进入全屏")?;

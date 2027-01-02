@@ -122,6 +122,7 @@ build() {
         plutil -replace UIDeviceFamily -json '[1,2]' "$bundle/Info.plist"
         plutil -insert NSSupportsLiveActivities -bool true "$bundle/Info.plist"
         plutil -insert NSCameraUsageDescription -string '用于扫描哔哩哔哩登录二维码以授权其他设备登录。' "$bundle/Info.plist"
+        plutil -insert NSMotionUsageDescription -string '横屏全屏播放时，根据设备朝向调整画面方向。' "$bundle/Info.plist"
         plutil -insert UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeRight","UIInterfaceOrientationLandscapeLeft"]' "$bundle/Info.plist"
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
         plutil -insert UIBackgroundModes -json '["audio","processing"]' "$bundle/Info.plist"

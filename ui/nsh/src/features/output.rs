@@ -8,6 +8,44 @@ const PINCH_SPREAD_SCALE: f32 = 1.22;
 const PINCH_SHRINK_SCALE: f32 = 0.80;
 const PINCH_MIN_DELTA_DP: f32 = 28.;
 const PINCH_MIN_START_SPAN_DP: f32 = 12.;
+const FULLSCREEN_SWIPE_DP: f32 = 56.;
+
+pub(super) fn follow_rotation(
+    shell: Shell,
+    aspect: impl Fn() -> f32 + 'static,
+    set_full: impl Fn(bool) + 'static,
+) {
+    use crate::policy::PhoneOrientation;
+
+    let last = stored(None);
+    effect(move || {
+        let policy = shell.policy();
+        let can_rotate = shell.can_rotate.get();
+        if lifecycle() == Lifecycle::Background || shell.in_pip.get() {
+            return;
+        }
+        let Some(orientation) = policy.phone_orientation() else {
+            return;
+        };
+        let previous = last.replace(Some(orientation));
+        if previous == Some(orientation) || shell.take_manual_rotation() {
+            return;
+        }
+        untracked(|| {
+            if keyboard_height().0 > policy.safe_area.bottom
+                || !policy.follows_rotation(can_rotate, aspect())
+                || shell.orientation_locked_untracked()
+            {
+                return;
+            }
+            match orientation {
+                PhoneOrientation::Landscape => set_full(true),
+                PhoneOrientation::Portrait if previous.is_some() => set_full(false),
+                PhoneOrientation::Portrait => {}
+            }
+        });
+    });
+}
 
 pub(super) fn fit_index(fit: PictureFit) -> usize {
     FITS.iter().position(|p| p.0 == fit).unwrap_or_default()
@@ -25,6 +63,43 @@ pub(super) fn level_zone(fraction: f32) -> Option<Channel> {
         Some(Channel::Brightness)
     } else {
         None
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FullscreenSwipe {
+    x: f32,
+    y: f32,
+}
+
+impl FullscreenSwipe {
+    pub(super) fn start(point: &TouchPoint, fraction: f32) -> Option<Self> {
+        (point.pointer_type == PointerType::Touch && level_zone(fraction).is_none()).then_some(
+            Self {
+                x: point.page.x.0,
+                y: point.page.y.0,
+            },
+        )
+    }
+
+    pub(super) fn finish(
+        self,
+        point: &TouchPoint,
+        shell: Shell,
+        fullscreen: bool,
+        set_full: impl FnOnce(bool),
+    ) {
+        let dx = point.page.x.0 - self.x;
+        let dy = point.page.y.0 - self.y;
+        let distance = if fullscreen { -dy } else { dy };
+        if distance >= FULLSCREEN_SWIPE_DP && distance > dx.abs() * 1.5 {
+            shell.note_touch_input();
+            crate::kit::trigger_haptic(
+                shell.policy_untracked(),
+                Haptic::Impact(HapticImpact::Light),
+            );
+            set_full(!fullscreen);
+        }
     }
 }
 

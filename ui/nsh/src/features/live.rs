@@ -676,6 +676,12 @@ impl QualityState {
 }
 
 #[derive(Clone, Copy)]
+enum LiveVertical {
+    Level(LevelDrag),
+    Fullscreen(output::FullscreenSwipe),
+}
+
+#[derive(Clone, Copy)]
 enum LiveTouchGesture {
     Idle {
         suppress_click: bool,
@@ -684,12 +690,12 @@ enum LiveTouchGesture {
         id: u32,
         x: f32,
         y: f32,
-        vertical: Option<LevelDrag>,
+        vertical: Option<LiveVertical>,
     },
     Vertical {
         id: u32,
         y: f32,
-        vertical: Option<LevelDrag>,
+        vertical: Option<LiveVertical>,
     },
     Pinch(PinchGesture),
     PinchCooldown,
@@ -897,6 +903,7 @@ pub(super) fn page(
         audio_delay_save: Task::new(),
         audio_delay_dirty: stored(None),
     };
+    r.follow_rotation();
     shell.sleep.bind(move |_| r.pause_for_timer());
     shell.bind_terminal_modal_slot(crate::ModalSlot::Live, move || {
         r.overlay.get() != LiveOverlay::None
@@ -2898,6 +2905,33 @@ impl Room {
         }
     }
 
+    fn follow_rotation(self) {
+        output::follow_rotation(
+            self.shell,
+            move || self.aspect(),
+            move |full| {
+                if self.full.get_untracked() != full
+                    && !self.audio_only.get_untracked()
+                    && self.overlay.get_untracked() == LiveOverlay::None
+                    && !self.stream.with_untracked(LiveStreamState::is_failed)
+                {
+                    self.set_full(full);
+                }
+            },
+        );
+    }
+
+    fn aspect(self) -> f32 {
+        self.stream.with_untracked(|state| {
+            state
+                .status()
+                .filter(|s| s.width > 0 && s.height > 0)
+                .map_or(media_core::playback::ASPECT_RATIO, |s| {
+                    s.width as f32 / s.height as f32
+                })
+        })
+    }
+
     fn set_full(self, yes: bool) {
         self.cancel_touch_gesture();
         self.full.set(yes);
@@ -2905,20 +2939,21 @@ impl Room {
             crate::host::post(crate::host::FULLSCREEN, Value::Bool(yes));
         }
         if !yes {
-            self.shell.release_orientation();
-        } else if !self.audio_only.get_untracked() {
-            let aspect = self.stream.with_untracked(|state| {
-                state
-                    .status()
-                    .filter(|s| s.width > 0 && s.height > 0)
-                    .map_or(media_core::playback::ASPECT_RATIO, |s| {
-                        s.width as f32 / s.height as f32
-                    })
-            });
             if self
                 .shell
                 .policy_untracked()
-                .auto_landscape_fullscreen(self.shell.can_rotate.get_untracked(), aspect)
+                .return_portrait_on_exit_fullscreen(self.shell.can_rotate.get_untracked())
+            {
+                self.shell.return_portrait_orientation();
+            } else {
+                self.shell.release_orientation();
+            }
+        } else if !self.audio_only.get_untracked() {
+            self.shell.clear_manual_rotation();
+            if self
+                .shell
+                .policy_untracked()
+                .auto_landscape_fullscreen(self.shell.can_rotate.get_untracked(), self.aspect())
             {
                 crate::host::post(crate::host::ROTATE, Value::String("landscape".into()));
             }
@@ -2962,7 +2997,7 @@ impl Room {
             | LiveTouchGesture::PinchCooldown => false,
         };
         if let LiveTouchGesture::Vertical {
-            vertical: Some(drag),
+            vertical: Some(LiveVertical::Level(drag)),
             ..
         } = self
             .gesture
@@ -3153,7 +3188,12 @@ impl Room {
                 height = untracked(|| self.stage_height()).max(1.);
             }
             let fraction = point.location.x.0 / width;
-            let vertical = self.start_level(fraction, height);
+            let vertical = self
+                .start_level(fraction, height)
+                .map(LiveVertical::Level)
+                .or_else(|| {
+                    output::FullscreenSwipe::start(point, fraction).map(LiveVertical::Fullscreen)
+                });
             self.gesture.replace(LiveTouchGesture::Pending {
                 id: point.id,
                 x: point.page.x.0,
@@ -3173,7 +3213,7 @@ impl Room {
         let moved = !matches!(gesture, LiveTouchGesture::Pending { .. });
         if let LiveTouchGesture::Vertical {
             y,
-            vertical: Some(drag),
+            vertical: Some(LiveVertical::Level(drag)),
             ..
         } = &mut gesture
         {
@@ -3210,12 +3250,20 @@ impl Room {
             self.gesture.replace(LiveTouchGesture::Idle {
                 suppress_click: moved,
             });
-            if let LiveTouchGesture::Vertical {
-                vertical: Some(drag),
-                ..
-            } = gesture
-            {
-                self.levels.finish_drag(drag, self.video);
+            if let LiveTouchGesture::Vertical { vertical, .. } = gesture {
+                match vertical {
+                    Some(LiveVertical::Level(drag)) => {
+                        self.levels.finish_drag(drag, self.video);
+                    }
+                    Some(LiveVertical::Fullscreen(swipe)) => {
+                        if self.can_stage_touch() {
+                            swipe.finish(point, self.shell, self.full.get_untracked(), |yes| {
+                                self.set_full(yes)
+                            });
+                        }
+                    }
+                    None => {}
+                }
             }
         } else {
             self.gesture.replace(gesture);
@@ -4289,6 +4337,7 @@ mod tests {
                 audio_delay_save: Task::new(),
                 audio_delay_dirty: stored(None),
             };
+            r.follow_rotation();
             r.chat.seed_follow(nsh_client::catalog::engagement::Follow {
                 actor: NonZeroU64::MIN,
                 owner: NonZeroU64::new(2).unwrap(),
@@ -4561,6 +4610,11 @@ mod tests {
         pinch(&mut ui, false)?;
         assert_eq!(prop_f64(&ui, "pictureFit")?, auto_fit);
 
+        vertical_drag(&mut ui, 0.5, 80., TouchAction::Up)?;
+        ui.wait_for("label:退出全屏")?;
+        vertical_drag(&mut ui, 0.5, -80., TouchAction::Up)?;
+        ui.wait_for("id:live-follow")?;
+
         vertical_drag(&mut ui, 0.8, 80., TouchAction::Cancel)?;
         assert_eq!(prop_f64(&ui, "volume")?, 1.);
         let bounds = ui
@@ -4620,6 +4674,22 @@ mod tests {
         ui.wait_for("id:locked-stage")?;
         assert_eq!(prop_f64(&ui, "pictureFit")?, auto_fit);
         reset_live_volume(&mut ui)?;
+        Ok(())
+    }
+
+    #[test]
+    fn live_follows_phone_rotation_without_restarting() -> Result<(), String> {
+        let storage = crate::fixture_root();
+        let (_dir, mut ui) = open_live_fixture(&storage, 390)?;
+        ui.send_host_event("giligili.canRotate", json!(true))?;
+        ui.press("id:live-fullscreen")?;
+        ui.wait_for("id:live-follow")?;
+        let player = ui.screen().id("id:live-player")?;
+        ui.set_viewport(Size::new(px(844.), px(390.)))?;
+        ui.wait_for("label:退出全屏")?;
+        ui.set_viewport(Size::new(px(390.), px(844.)))?;
+        ui.wait_for("id:live-follow")?;
+        assert_eq!(ui.screen().id("id:live-player")?, player);
         Ok(())
     }
 
