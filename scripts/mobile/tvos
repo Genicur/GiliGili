@@ -286,7 +286,7 @@ media_tests() {
     local out
     out=$(mktemp -d "$TMPDIR/media.XXXXXX")
     xcrun --sdk macosx swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
-        apps/tvos/Sources/MediaRelay.swift apps/tvos/Sources/Playlist.swift apps/tvos/Sources/IndexedVideo.swift apps/tvos/Sources/PlaybackAudio.swift apps/tvos/Sources/SystemPlayback.swift apps/tvos/Sources/DisplayMatch.swift apps/tvos/Sources/IncomingLink.swift \
+        apps/tvos/Sources/MediaRelay.swift apps/tvos/Sources/MediaPreload.swift apps/tvos/Sources/Playlist.swift apps/tvos/Sources/IndexedVideo.swift apps/tvos/Sources/PlaybackAudio.swift apps/tvos/Sources/SystemPlayback.swift apps/tvos/Sources/DisplayMatch.swift apps/tvos/Sources/IncomingLink.swift \
         apps/tvos/Tests/MediaTests.swift -o "$out/MediaTests"
     "$out/MediaTests"
     unlink "$out/MediaTests"

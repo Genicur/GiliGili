@@ -198,6 +198,15 @@ pub unsafe extern "C" fn giligili_install(
     host.handle("giligili.codecs", |call| {
         call.resolve(json!(["video/hevc", "video/avc"]))
     });
+    host.handle("giligili.preloadMedia", |call| {
+        if !TV && let Ok(payload) = serde_json::to_vec(call.data()) {
+            unsafe extern "C" {
+                fn giligili_preload_media(bytes: *const u8, length: usize);
+            }
+            unsafe { giligili_preload_media(payload.as_ptr(), payload.len()) };
+        }
+        call.resolve(Value::Null);
+    });
     host.handle("giligili.canBack", |call| {
         unsafe extern "C" {
             fn giligili_back_state(active: bool);
@@ -379,6 +388,7 @@ pub unsafe extern "C" fn giligili_install(
             "giligili.keyUp",
             "giligili.shortcut",
             "giligili.codecs",
+            "giligili.preloadMedia",
             "giligili.fullscreen",
             "giligili.rotate",
             "giligili.canRotate",

@@ -160,6 +160,27 @@ struct MediaTests {
         precondition(video.fragments.last?.offset == Int64(prefix.count) + 8 + 240)
         precondition(audio.fragments.first?.offset == Int64(prefix.count) + 16)
         precondition(video.seconds == 1.755 && video.target == 2)
+        precondition(video.offset(at: 1504) == video.fragments.first?.offset)
+        precondition(video.offset(at: 1505) == video.fragments.last?.offset)
+        precondition(video.offset(at: 1756) == nil)
+        var used = IndexSet()
+        func hit(_ range: String?) -> PreloadedRange? {
+            PreloadedRange(range: range, offset: 5, length: 20, bytes: Data(5...12)) {
+                used.insert(integersIn: $0)
+            }
+        }
+        precondition(hit("bytes=0-") == nil && hit("bytes=13-") == nil && hit("bytes=9-7") == nil)
+        let cached = hit("bytes=7-10")!
+        precondition(cached.data == Data(7...10) && cached.suffix == nil)
+        cached.consume(0..<4)
+        let crossing = hit("bytes=9-")!
+        precondition(crossing.data == Data(9...12) && crossing.suffix == "bytes=13-19")
+        crossing.consume(0..<4)
+        precondition(used.count == 6)
+        precondition(String(decoding: crossing.header(track: "video"), as: UTF8.self).contains("Content-Range: bytes 9-19/20"))
+        precondition(hit("bytes=10-15")?.suffix == "bytes=13-15")
+        let full = PreloadedRange(range: nil, offset: 0, length: 20, bytes: Data(0...9), consume: { _ in })!
+        precondition(full.suffix == "bytes=10-19" && !full.partial)
         let index = try IndexedVideo(video:video,videoIndex:2,audio:audio,audioIndex:1)
         let playlist = String(decoding:index.files["video.m3u8"]!,as:UTF8.self)
         precondition(playlist.contains("#EXTINF:1.505000,") && playlist.contains("#EXT-X-BYTERANGE:240@88"))

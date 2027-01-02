@@ -212,9 +212,10 @@ impl Preload {
             .candidates
             .into_iter()
             .find(|c| routes::acceptable(&c.url))?;
-        let startup = if matches!(start, PreloadStart::Next(_))
-            && VideoQuality::from_code(track.quality)
-                .is_some_and(VideoQuality::supports_direct_dash_start)
+        let startup = if cfg!(target_os = "ios")
+            || matches!(start, PreloadStart::Next(_))
+                && VideoQuality::from_code(track.quality)
+                    .is_some_and(VideoQuality::supports_direct_dash_start)
         {
             None
         } else {
