@@ -86,6 +86,19 @@ impl MediaRail {
             true,
         );
     }
+    pub(crate) fn visible_items(self, x: f32) -> std::ops::Range<usize> {
+        let stride = self.item_width() + self.gap();
+        let start = x - self.inset();
+        let end = start + self.width.get();
+        ((start + self.gap()) / stride).floor() as usize..(end / stride).ceil() as usize
+    }
+
+    pub(crate) async fn on_screen(self, height: f32) -> bool {
+        self.scroller.measure().await.is_some_and(|bounds| {
+            bounds.page.y.0 < height && bounds.page.y.0 + bounds.frame.size.height.0 > 0.
+        })
+    }
+
     pub(crate) fn covers(self, offset: Signal<f32>) -> Memo<std::ops::Range<usize>> {
         computed(move || {
             let width = self.width.get();

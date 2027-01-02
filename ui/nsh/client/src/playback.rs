@@ -26,6 +26,7 @@ use url::Url;
 
 use crate::catalog;
 
+#[derive(Clone, PartialEq)]
 pub struct StreamOptions {
     pub video: VideoQualityPreference,
     pub audio: AudioQualityPreference,

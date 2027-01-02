@@ -29,7 +29,16 @@ impl VideoTile {
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
     ) -> View {
-        self.grid_revealed(index, state, move |_| open(), options, creator, None, None)
+        self.grid_revealed(
+            index,
+            state,
+            move |_| open(),
+            options,
+            creator,
+            None,
+            None,
+            |v| v,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -42,6 +51,7 @@ impl VideoTile {
         creator: impl Fn() + Copy + 'static,
         reveal: Option<RevealSlot>,
         preview: Option<&dyn CardPreview>,
+        bind: impl FnOnce(View) -> View,
     ) -> View {
         let state = computed(state);
         let focused = move || state.get().focused;
@@ -176,7 +186,7 @@ impl VideoTile {
             let base = base.on_press(open);
             let base = match preview {
                 Some(preview) => preview.bind(base),
-                None => with_card_menu(base, options),
+                None => bind(with_card_menu(base, options)),
             };
             focus_card_chrome(base, ctx, focused, tokens::radius::LG).bg(move || {
                 if shows_focus(ctx.get(), focused()) {

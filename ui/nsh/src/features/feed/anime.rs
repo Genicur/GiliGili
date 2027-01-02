@@ -365,6 +365,7 @@ impl Featured {
                     || {},
                     reveal_slot,
                     None,
+                    |v| v,
                 )
                 .test_id(&format!("{card_prefix}-{i}"))
                 .element_ref(&reveal_focused(ctx, focused))

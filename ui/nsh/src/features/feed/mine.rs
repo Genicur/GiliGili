@@ -263,6 +263,7 @@ impl Browser {
                 .on_scroll(move |e: &ScrollEvent| {
                     let y = e.offset.y.0.max(0.);
                     state.offsets.with(|v| v[5] = y);
+                    self.preload.scroll.set(y);
                     if y > 1. {
                         state.reveal.on_scroll();
                     }

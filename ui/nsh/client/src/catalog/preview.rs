@@ -99,7 +99,14 @@ fn unavailable() -> RequestError {
     RequestError::Unavailable("该视频暂不支持速览。".into())
 }
 
-pub(super) fn part<'a>(
+fn part<'a>(detail: &'a VideoDetail, link: &VideoLink) -> Result<&'a VideoPart, RequestError> {
+    if detail.warning.is_some() {
+        return Err(unavailable());
+    }
+    preload_part(detail, link)
+}
+
+pub(super) fn preload_part<'a>(
     detail: &'a VideoDetail,
     link: &VideoLink,
 ) -> Result<&'a VideoPart, RequestError> {
@@ -107,7 +114,6 @@ pub(super) fn part<'a>(
         || detail.interactive
         || detail.redirected_episode.is_some()
         || detail.supporter != SupporterAccess::Unspecified
-        || detail.warning.is_some()
     {
         return Err(unavailable());
     }
@@ -214,7 +220,12 @@ mod tests {
             duration: None,
         });
         assert_eq!(part(&detail, &link).unwrap().cid.get(), 9);
+        detail.warning = Some("内容提示".into());
+        assert!(part(&detail, &link).is_err());
+        assert_eq!(preload_part(&detail, &link).unwrap().cid.get(), 9);
+        detail.warning = None;
         detail.supporter = SupporterAccess::Preview;
+        assert!(preload_part(&detail, &link).is_err());
         assert!(part(&detail, &link).is_err());
         detail.supporter = SupporterAccess::Unspecified;
         detail.redirected_episode = Some(NonZeroU64::MIN);

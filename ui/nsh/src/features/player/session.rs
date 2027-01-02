@@ -322,9 +322,11 @@ impl Player {
                     });
                     let client = p.shell.client.get();
                     p.resume_check.start(async move {
+                        let checking = now();
                         let (part, pos) = client
                             .resume_online(&detail, start, timer(nsh_client::watch::RESUME_TIMEOUT))
                             .await;
+                        log::info!(target: "ui_nsh::features::feed", "preload resume_ms={}", checking.elapsed().as_millis());
                         let is_resume_origin = detail.requested.start.is_none()
                             || p.playlist.queued()
                             || detail
@@ -659,6 +661,7 @@ impl Player {
             .with_untracked(|p| p.streams_for(&self.shell.codecs.get(), network));
         let choices = self.restore_choices.get();
         let resolving_clip = clip.clone();
+        let resolving = now();
         self.shell.load(
             self.request,
             Priority::Playback,
@@ -682,6 +685,7 @@ impl Player {
                     });
                 }
                 Ok(Some((playback, source))) => {
+                    log::info!(target: "ui_nsh::features::feed", "preload resolve_ms={}", resolving.elapsed().as_millis());
                     if app_core::history::resumable_position(source.position).is_none() {
                         self.resume_notice.set(None);
                     }

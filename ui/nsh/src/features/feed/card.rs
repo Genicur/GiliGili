@@ -372,6 +372,22 @@ impl Browser {
                         self.open(Target::Creator(uid.into()));
                     }
                 };
+                let bind = move |view| {
+                    self.bind_preload(view, move || {
+                        if preview
+                            || self.history.editing.get_untracked()
+                            || self.favorites.selecting.get_untracked()
+                            || self.watch_later_batch.selecting.get_untracked()
+                            || self.cloud_history.selecting.get_untracked()
+                        {
+                            return None;
+                        }
+                        match &read()?.target {
+                            Target::Online(link) => Some(link.clone()),
+                            _ => None,
+                        }
+                    })
+                };
                 let open_card = move |anchor| {
                     self.shell.note_touch_input();
                     self.show(index());
@@ -390,25 +406,27 @@ impl Browser {
                         self.anime.row_card(self, index, read, focused)
                     })
                     .otherwise(move || {
-                        crate::kit::media::VideoRow {
-                            cover,
-                            width: computed(move || {
-                                if ctx.get().content_width() < 510. {
-                                    112.
-                                } else {
-                                    164.
-                                }
-                            }),
-                        }
-                        .render_with_creator(
-                            move || RowState {
-                                focused: focused(),
-                                creator: can_open_creator(),
-                                history_actions: history_actions(),
-                            },
-                            open_card,
-                            open_options,
-                            open_creator,
+                        bind(
+                            crate::kit::media::VideoRow {
+                                cover,
+                                width: computed(move || {
+                                    if ctx.get().content_width() < 510. {
+                                        112.
+                                    } else {
+                                        164.
+                                    }
+                                }),
+                            }
+                            .render_with_creator(
+                                move || RowState {
+                                    focused: focused(),
+                                    creator: can_open_creator(),
+                                    history_actions: history_actions(),
+                                },
+                                open_card,
+                                open_options,
+                                open_creator,
+                            ),
                         )
                         .test_id("video-card")
                     })
@@ -442,6 +460,7 @@ impl Browser {
                         reveal_slot,
                         hold.as_ref()
                             .map(|h| h as &dyn crate::kit::media::CardPreview),
+                        bind,
                     )
                 })
             }),

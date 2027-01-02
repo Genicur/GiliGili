@@ -37,6 +37,7 @@ mod travel;
 use navigation::Chrome;
 pub(super) use navigation::PageRail;
 mod playlist;
+pub(super) mod preload;
 mod preview;
 mod relations;
 #[cfg(feature = "screenshots")]
@@ -599,8 +600,7 @@ pub(in crate::features) struct Browser {
     route: Signal<Browse>,
     rows: Stored<Rows>,
     tabs: Stored<Tabs>,
-    prepared_uploads: Stored<Vec<catalog::PreparedUpload>>,
-    prepare_uploads: Task,
+    preload: preload::Preload,
     prepared_home: Stored<Option<Recent<(FeedPrefs, snapshots::Opening)>>>,
     home_tabs: ScrollableTabs,
     sections: channels::Sections,
@@ -868,8 +868,7 @@ fn browser(shell: Shell) -> Browser {
         shell,
         route,
         rows,
-        prepared_uploads: stored(Vec::new()),
-        prepare_uploads: Task::new(),
+        preload: preload::Preload::new(),
         prepared_home: stored(None),
         tabs: stored(Tabs {
             active: Tab::Feed(home),
@@ -983,52 +982,7 @@ pub(crate) fn page(shell: Shell) -> View {
     b.bind_web_routing(initial_raw_route);
     b.mine_state.observe_account(shell);
     if matches!(try_os(), Some(Os::Android | Os::Ios)) {
-        let initial = stored(true);
-        let covered = computed(move || b.detail.is_open() || b.covered() || shell.web.visible());
-        let preload_network = computed(move || {
-            let active = lifecycle() == Lifecycle::Active
-                && shell.preferences.with(|p| p.remember())
-                && b.route.with(|r| {
-                    matches!(
-                        r,
-                        Browse::Home(_)
-                            | Browse::Search(_)
-                            | Browse::Channel(_)
-                            | Browse::Creator(_)
-                            | Browse::History(_)
-                            | Browse::Library(..)
-                    )
-                });
-            crate::preload_network(network()).filter(|_| active)
-        });
-        effect(move || {
-            shell.identity_epoch.get();
-            b.prepare_uploads.cancel();
-            let Some(net) = preload_network.get() else {
-                initial.replace(true);
-                b.clear_uploads();
-                return;
-            };
-            b.preload_media(json!({"clear": !net.allows_media_preload()}));
-            if covered.get() {
-                return;
-            }
-            b.revision.get();
-            let Some((first, last)) = b.visible.get() else {
-                initial.replace(true);
-                b.prepared_uploads.with(Vec::clear);
-                return;
-            };
-            let focus = if shell.tv {
-                let Focus::Card(index) = b.focus.get() else {
-                    return;
-                };
-                Some(index)
-            } else {
-                None
-            };
-            b.schedule_uploads(first, last, focus, net, initial.replace(false));
-        });
+        b.observe_preload();
     }
     if !shell.tv {
         b.follows.observe(b);
@@ -1184,7 +1138,6 @@ pub(crate) fn page(shell: Shell) -> View {
     effect(move || {
         if shell.identity_epoch.get() > 0 {
             untracked(|| {
-                b.clear_uploads();
                 b.detail.close_audio();
                 b.departed.replace(None);
                 b.sections.clear();
@@ -1936,121 +1889,6 @@ impl Browser {
                 .cover_size();
             catalog::cover_url(card.cover.as_deref(), width, portrait)
         })
-    }
-
-    pub(super) fn take_upload(self, target: &Target) -> Option<catalog::PreparedUpload> {
-        let Target::Online(link) = target else {
-            return None;
-        };
-        self.prepared_uploads.with(|items| {
-            let index = items.iter().position(|item| item.matches(link))?;
-            Some(items.swap_remove(index))
-        })
-    }
-
-    fn clear_uploads(self) {
-        self.prepared_uploads.with(Vec::clear);
-        self.preload_media(json!({"clear": true}));
-    }
-
-    fn preload_media(self, value: Value) {
-        if try_os() == Some(Os::Android) {
-            crate::host::post(crate::host::PRELOAD_MEDIA, value);
-        }
-    }
-
-    fn schedule_uploads(
-        self,
-        first: usize,
-        last: usize,
-        focus: Option<usize>,
-        net: nsh_client::NetworkState,
-        initial: bool,
-    ) {
-        use futures_util::{StreamExt, stream};
-        self.prepare_uploads.start(async move {
-            let unmetered = net.allows_media_preload();
-            if !initial || !unmetered {
-                timer(std::time::Duration::from_millis(150)).await;
-            }
-            let links = self
-                .rows
-                .with(|rows| visible_uploads(&rows.items, first, last, focus, unmetered));
-            self.prepared_uploads.with(|items| {
-                items.retain(|item| links.iter().any(|link| item.matches(link)));
-            });
-            if links.is_empty() {
-                return;
-            }
-            let budget = media_core::playback::PreloadBudget::visible(links.len());
-            let passes = if unmetered { 2 } else { 1 };
-            for pass in 0..passes {
-                let mut work = stream::iter(links.iter().cloned())
-                    .map(|link| {
-                        let media = if unmetered && try_os() == Some(Os::Android) {
-                            self.shell.preferences.with_untracked(|p| {
-                                p.preload_options(&self.shell.codecs.get(), net)
-                            })
-                        } else {
-                            None
-                        };
-                        self.prepare_upload(link, unmetered, media)
-                    })
-                    .buffer_unordered(if unmetered { 3 } else { 2 });
-                while let Some(result) = work.next().await {
-                    match result {
-                        Ok(Some(plan)) => self.preload_media(json!({
-                            "media": plan, "budget": budget, "userAgent": self.shell.client.get().user_agent(),
-                        })),
-                        Err(RequestError::Cooldown { .. } | RequestError::RiskControl) => return,
-                        _ => {}
-                    }
-                }
-                let ttl = self.prepared_uploads.with(|items| {
-                    let remaining = items.iter().map(catalog::PreparedUpload::remaining);
-                    if pass + 1 == passes {
-                        remaining.max()
-                    } else {
-                        remaining.min()
-                    }
-                });
-                let Some(ttl) = ttl else { return };
-                timer(ttl).await;
-                self.prepared_uploads.with(Vec::clear);
-            }
-        });
-    }
-
-    async fn prepare_upload(
-        self,
-        link: app_core::links::VideoLink,
-        unmetered: bool,
-        media: Option<nsh_client::playback::StreamOptions>,
-    ) -> Result<Option<nsh_client::playback::Preload>, RequestError> {
-        let client = self.shell.client.get();
-        let cached = self
-            .prepared_uploads
-            .with(|items| items.iter().find(|item| item.matches(&link)).cloned());
-        let item = if let Some(item) = cached {
-            item
-        } else {
-            let Some(item) = client
-                .read(Priority::Background, move |app| {
-                    catalog::PreparedUpload::fetch(app, &link)
-                })
-                .await?
-            else {
-                return Ok(None);
-            };
-            self.prepared_uploads.with(|items| items.push(item.clone()));
-            item
-        };
-        if !unmetered || (media.is_none() && item.streams_ready()) {
-            return Ok(None);
-        }
-        client
-            .read(Priority::Background, move |app| item.prepare(app, media))
-            .await
     }
 
     fn prefetch_grid_range(self, start: usize, end: usize) {

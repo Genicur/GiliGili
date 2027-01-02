@@ -487,7 +487,26 @@ impl Client {
         priority: Priority,
         load: impl FnOnce(&Application) -> Result<T, RequestError> + Send + 'static,
     ) -> Result<T, RequestError> {
-        let scope = ReadScope::default();
+        self.dispatch_scoped(queue, priority, &ReadScope::default(), load)
+            .await
+    }
+
+    pub async fn prefetch<T: Send + 'static>(
+        &self,
+        scope: &ReadScope,
+        load: impl FnOnce(&Application) -> Result<T, RequestError> + Send + 'static,
+    ) -> Result<T, RequestError> {
+        self.dispatch_scoped(Queue::Background, Priority::Background, scope, load)
+            .await
+    }
+
+    async fn dispatch_scoped<T: Send + 'static>(
+        &self,
+        queue: Queue,
+        priority: Priority,
+        scope: &ReadScope,
+        load: impl FnOnce(&Application) -> Result<T, RequestError> + Send + 'static,
+    ) -> Result<T, RequestError> {
         let context = scope.context(priority);
         let (tx, rx) = oneshot::channel();
         self.executor.submit(
@@ -499,9 +518,7 @@ impl Client {
                 }
             }),
         )?;
-        let result = rx.await.map_err(|_| failure())?;
-        drop(scope);
-        result
+        rx.await.map_err(|_| failure())?
     }
 
     pub async fn clear_all_data(&self) -> Result<(), RequestError> {

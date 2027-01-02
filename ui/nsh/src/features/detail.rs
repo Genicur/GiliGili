@@ -277,6 +277,7 @@ pub(super) fn page(
         _ => None,
     };
     let opened_at = from_card.then(nsh_core::time::now);
+    let mut handoff = None;
     let (prepared, streams) = match (&link, next) {
         (Target::Online(video), Some(catalog::PreparedNext::Upload(upload)))
             if upload.matches(video) =>
@@ -284,7 +285,12 @@ pub(super) fn page(
             (Some(upload), None)
         }
         (Target::Series(_), Some(catalog::PreparedNext::Streams(streams))) => (None, Some(streams)),
-        _ => (browser.and_then(|b| b.take_upload(&link)), None),
+        (Target::Online(video), _) => {
+            let (ready, pending) = browser.map(|b| b.claim_upload(video)).unwrap_or_default();
+            handoff = pending;
+            (ready, None)
+        }
+        _ => (None, None),
     };
     let cached_aspect = opening_video
         .filter(|_| phone_video)
@@ -363,7 +369,14 @@ pub(super) fn page(
             },
         );
     };
-    spawn(async move { load() });
+    spawn(async move {
+        if let Some(handoff) = handoff
+            && let Some(upload) = handoff.finish().await
+        {
+            prepared.with(|value| value.0 = Some(upload));
+        }
+        load();
+    });
     let back = move || {
         if shell.policy_untracked().is_tablet() {
             nav.back_video();

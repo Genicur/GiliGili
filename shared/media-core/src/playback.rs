@@ -379,7 +379,16 @@ pub struct PreloadBudget {
 
 impl PreloadBudget {
     pub const MAX_VISIBLE: usize = 24;
+    pub const MAX_RANKED: usize = 8;
     const PAGE_BYTES: usize = 6 * 1024 * 1024;
+
+    pub fn ranked(rank: usize) -> Option<Self> {
+        match rank {
+            0 | 1 => Some(Self::visible(1)),
+            2..Self::MAX_RANKED => Some(Self { video_bytes: 320 * 1024, audio_bytes: 64 * 1024 }),
+            _ => None,
+        }
+    }
 
     pub fn visible(count: usize) -> Self {
         let item = Self::PAGE_BYTES / count.clamp(1, Self::MAX_VISIBLE);
@@ -763,6 +772,20 @@ impl SubtitleOptions {
 #[cfg(test)]
 mod buffer_tests {
     use super::{Buffer, Duration, Mode, PreloadBudget};
+
+    #[test]
+    fn ranked_preload_leaves_room_for_one_pressed_card() {
+        let bytes = |item: PreloadBudget| item.video_bytes + item.audio_bytes;
+        let ranked: Vec<_> = (0..PreloadBudget::MAX_VISIBLE)
+            .filter_map(PreloadBudget::ranked)
+            .collect();
+        assert_eq!(ranked.len(), 8);
+        assert!(bytes(ranked[0]) > bytes(ranked[2]));
+        assert!(
+            ranked.into_iter().map(bytes).sum::<usize>() + bytes(PreloadBudget::visible(1))
+                <= PreloadBudget::PAGE_BYTES
+        );
+    }
 
     #[test]
     fn visible_preload_bounds_the_page_even_on_large_screens() {

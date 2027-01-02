@@ -867,7 +867,7 @@ impl PreparedUpload {
             account.cookie.as_ref(),
             account.authenticated,
         )?;
-        let Ok(part) = preview::part(&video, link) else {
+        let Ok(part) = preview::preload_part(&video, link) else {
             return Ok(None);
         };
         if !recording.is_current() || epoch != crate::snapshots::epoch() {
@@ -909,7 +909,10 @@ impl PreparedUpload {
     }
 
     pub fn streams_ready(&self) -> bool {
-        self.streams.catalog.lock().is_ok_and(|slot| slot.is_some())
+        self.streams
+            .catalog
+            .try_lock()
+            .is_ok_and(|slot| slot.is_some())
     }
 
     pub fn prepare(
@@ -1090,8 +1093,10 @@ impl Detail {
             .and_then(|mut slot| slot.take())
             .and_then(|p| p.take(&request))
         {
+            log::info!(target: "ui_nsh::features::feed", "preload streams_hit=true");
             return Ok(catalog);
         }
+        log::info!(target: "ui_nsh::features::feed", "preload streams_hit=false");
         request.fetch(app.streams())
     }
 
@@ -1300,8 +1305,10 @@ pub fn open_upload(
         && early.matches(&link)
         && early.streams.request.account == account
     {
+        log::info!(target: "ui_nsh::features::feed", "preload detail_hit=true");
         (Arc::unwrap_or_clone(early.video), Some(early.streams))
     } else {
+        log::info!(target: "ui_nsh::features::feed", "preload detail_hit=false");
         let video = app.catalog().detail_for_playback(
             &link.id,
             account.cookie.as_ref(),
