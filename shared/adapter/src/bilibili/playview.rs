@@ -22,6 +22,8 @@ use super::{
 };
 
 const PLAYVIEW_ENDPOINT: &str = "https://app.bilibili.com/bilibili.app.playurl.v1.PlayURL/PlayView";
+const UNITE_ENDPOINT: &str =
+    "https://grpc.biliapi.net/bilibili.app.playerunite.v1.Player/PlayViewUnite";
 const PLAYVIEW_USER_AGENT: &str = "Mozilla/5.0 BiliDroid/9.13.0 (bbcallen@gmail.com) os/android model/android mobi_app/android build/9130500 channel/master innerVer/9130500 osVer/15 network/2";
 const PLAYVIEW_BUILD: i32 = 9_130_500;
 const PLAYVIEW_VERSION: &str = "9.13.0";
@@ -86,6 +88,90 @@ struct VideoInfo {
 }
 
 #[derive(Clone, PartialEq, Message)]
+struct PlayViewUniteReq {
+    #[prost(message, optional, tag = "1")]
+    vod: Option<VideoVod>,
+    #[prost(string, tag = "2")]
+    spmid: String,
+    #[prost(string, tag = "3")]
+    from_spmid: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct VideoVod {
+    #[prost(int64, tag = "1")]
+    aid: i64,
+    #[prost(int64, tag = "2")]
+    cid: i64,
+    #[prost(uint64, tag = "3")]
+    qn: u64,
+    #[prost(int32, tag = "4")]
+    fnver: i32,
+    #[prost(int32, tag = "5")]
+    fnval: i32,
+    #[prost(uint32, tag = "6")]
+    download: u32,
+    #[prost(int32, tag = "7")]
+    force_host: i32,
+    #[prost(bool, tag = "8")]
+    fourk: bool,
+    #[prost(int32, tag = "9")]
+    prefer_codec_type: i32,
+    #[prost(bool, tag = "11")]
+    is_need_trial: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct PlayViewUniteReply {
+    #[prost(message, optional, tag = "1")]
+    vod_info: Option<VodInfo>,
+    #[prost(message, optional, tag = "6")]
+    play_arc: Option<UnitePlayArc>,
+    #[prost(message, optional, tag = "7")]
+    qn_trial_info: Option<QnTrialInfo>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct VodInfo {
+    #[prost(int32, tag = "1")]
+    quality: i32,
+    #[prost(string, tag = "2")]
+    format: String,
+    #[prost(int64, tag = "3")]
+    timelength: i64,
+    #[prost(int32, tag = "4")]
+    video_codecid: i32,
+    #[prost(message, repeated, tag = "5")]
+    stream_list: Vec<Stream>,
+    #[prost(message, repeated, tag = "6")]
+    dash_audio: Vec<DashItem>,
+    #[prost(message, optional, tag = "7")]
+    dolby: Option<DolbyItem>,
+    #[prost(message, optional, tag = "9")]
+    loss_less_item: Option<LossLessItem>,
+    #[prost(bool, tag = "10")]
+    support_project: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct UnitePlayArc {
+    #[prost(bool, tag = "9")]
+    is_preview: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+struct QnTrialInfo {
+    #[prost(bool, tag = "1")]
+    trial_able: bool,
+    #[prost(int32, tag = "2")]
+    remaining_times: i32,
+    #[prost(int32, tag = "3")]
+    start: i32,
+    #[prost(int32, tag = "4")]
+    time_length: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
 struct Stream {
     #[prost(message, optional, tag = "1")]
     stream_info: Option<StreamInfo>,
@@ -109,6 +195,8 @@ struct StreamInfo {
     intact: bool,
     #[prost(string, tag = "11")]
     new_description: String,
+    #[prost(bool, tag = "14")]
+    vip_free: bool,
     #[prost(bool, tag = "17")]
     support_drm: bool,
     #[prost(bool, tag = "18")]
@@ -331,20 +419,25 @@ fn urls(base_url: String, backup_url: Vec<String>) -> Vec<String> {
     valid
 }
 
-impl Api {
-    pub(super) fn app_playback_catalog(
-        &self,
-        bvid: &Bvid,
-        cid: NonZeroU64,
-        access_key: &str,
-        buvid: Option<&str>,
-    ) -> Result<Option<StreamCatalog>, RequestError> {
-        let aid = bvid
-            .aid()
-            .and_then(|aid| i64::try_from(aid.get()).ok())
-            .ok_or_else(invalid_response)?;
-        let cid = i64::try_from(cid.get()).map_err(|_| invalid_response())?;
-        let payload = PlayViewReq {
+fn playview_request(aid: i64, cid: i64) -> PlayViewReq {
+    PlayViewReq {
+        aid,
+        cid,
+        qn: 127,
+        fnver: 0,
+        fnval: 4048 | 16384,
+        download: 0,
+        force_host: 2,
+        fourk: true,
+        spmid: "main.ugc-video-detail.0.0".into(),
+        from_spmid: "main.my-history.0.0".into(),
+        prefer_codec_type: 2,
+    }
+}
+
+fn unite_request(aid: i64, cid: i64) -> PlayViewUniteReq {
+    PlayViewUniteReq {
+        vod: Some(VideoVod {
             aid,
             cid,
             qn: 127,
@@ -353,10 +446,22 @@ impl Api {
             download: 0,
             force_host: 2,
             fourk: true,
-            spmid: "main.ugc-video-detail.0.0".into(),
-            from_spmid: "main.my-history.0.0".into(),
             prefer_codec_type: 2,
-        };
+            is_need_trial: true,
+        }),
+        spmid: "main.ugc-video-detail.0.0".into(),
+        from_spmid: "main.my-history.0.0".into(),
+    }
+}
+
+impl Api {
+    fn playback_rpc<R: Message + Default>(
+        &self,
+        endpoint: &str,
+        payload: &impl Message,
+        access_key: &str,
+        buvid: Option<&str>,
+    ) -> Result<R, RequestError> {
         let frame = frame_bytes(payload.encode_to_vec(), true)?;
         let buvid = buvid.unwrap_or_default().to_owned();
         let session = Uuid::new_v4().simple().to_string();
@@ -368,7 +473,7 @@ impl Api {
         };
         let request = self
             .transport
-            .grpc_post(PLAYVIEW_ENDPOINT)
+            .grpc_post(endpoint)
             .header("grpc-encoding", "gzip")
             .header("gzip-accept-encoding", "gzip,identity")
             .header("te", "trailers")
@@ -431,21 +536,58 @@ impl Api {
             return Err(code.map_or_else(invalid_response, |code| api_error(code, message)));
         }
         let body = response.read_bytes(PLAYVIEW_LIMIT).map_err(http_error)?;
-        let reply: PlayViewReply = decode_frame(&body, PLAYVIEW_LIMIT).ok_or_else(invalid_response)?;
-        Ok(playback_catalog(reply))
+        decode_frame(&body, PLAYVIEW_LIMIT).ok_or_else(invalid_response)
+    }
+
+    pub(super) fn app_playback_catalog(
+        &self,
+        bvid: &Bvid,
+        cid: NonZeroU64,
+        access_key: &str,
+        buvid: Option<&str>,
+    ) -> Result<Option<StreamCatalog>, RequestError> {
+        let aid = bvid
+            .aid()
+            .and_then(|aid| i64::try_from(aid.get()).ok())
+            .ok_or_else(invalid_response)?;
+        let cid = i64::try_from(cid.get()).map_err(|_| invalid_response())?;
+        let playview = self.playback_rpc::<PlayViewReply>(
+            PLAYVIEW_ENDPOINT,
+            &playview_request(aid, cid),
+            access_key,
+            buvid,
+        );
+        if let Ok(reply) = playview
+            && let Some(catalog) = playback_catalog(reply)
+        {
+            return Ok(Some(catalog));
+        }
+        let unite = self.playback_rpc::<PlayViewUniteReply>(
+            UNITE_ENDPOINT,
+            &unite_request(aid, cid),
+            access_key,
+            buvid,
+        )?;
+        Ok(unite_catalog(unite))
     }
 }
 
-fn playback_catalog(reply: PlayViewReply) -> Option<StreamCatalog> {
-    if reply.play_arc.is_some_and(|arc| arc.is_preview)
-        || reply.play_limit.is_some_and(|limit| limit.code != 0)
-    {
-        return None;
-    }
-    let info = reply.video_info?;
-    let duration_ms = positive_u64(info.timelength)
-        .or_else(|| positive_u64(info.main_timelength))
-        .unwrap_or(0);
+struct CatalogParts {
+    duration_ms: u64,
+    stream_list: Vec<Stream>,
+    dash_audio: Vec<DashItem>,
+    dolby: Option<DolbyItem>,
+    loss_less_item: Option<LossLessItem>,
+}
+
+fn build_catalog(parts: CatalogParts) -> Option<StreamCatalog> {
+    let CatalogParts {
+        duration_ms,
+        stream_list,
+        dash_audio,
+        dolby,
+        loss_less_item,
+    } = parts;
     let mut catalog = StreamCatalog {
         volume: None,
         video: Vec::new(),
@@ -459,7 +601,7 @@ fn playback_catalog(reply: PlayViewReply) -> Option<StreamCatalog> {
         resume_position: None,
         referer: String::new(),
     };
-    for stream in info.stream_list {
+    for stream in stream_list {
         let Some(stream_info) = stream.stream_info else {
             continue;
         };
@@ -504,11 +646,11 @@ fn playback_catalog(reply: PlayViewReply) -> Option<StreamCatalog> {
     {
         return None;
     }
-    let mut audio_items = info.dash_audio;
-    if let Some(dolby) = info.dolby {
+    let mut audio_items = dash_audio;
+    if let Some(dolby) = dolby {
         audio_items.extend(dolby.audio);
     }
-    if let Some(lossless) = info.loss_less_item
+    if let Some(lossless) = loss_less_item
         && let Some(audio) = lossless.audio
     {
         audio_items.push(audio);
@@ -551,6 +693,40 @@ fn playback_catalog(reply: PlayViewReply) -> Option<StreamCatalog> {
         .audio
         .sort_by_key(|track| std::cmp::Reverse(audio_rank(track.quality)));
     Some(catalog)
+}
+
+fn playback_catalog(reply: PlayViewReply) -> Option<StreamCatalog> {
+    if reply.play_arc.is_some_and(|arc| arc.is_preview)
+        || reply.play_limit.is_some_and(|limit| limit.code != 0)
+    {
+        return None;
+    }
+    let info = reply.video_info?;
+    let duration_ms = positive_u64(info.timelength)
+        .or_else(|| positive_u64(info.main_timelength))
+        .unwrap_or(0);
+    build_catalog(CatalogParts {
+        duration_ms,
+        stream_list: info.stream_list,
+        dash_audio: info.dash_audio,
+        dolby: info.dolby,
+        loss_less_item: info.loss_less_item,
+    })
+}
+
+fn unite_catalog(reply: PlayViewUniteReply) -> Option<StreamCatalog> {
+    if reply.play_arc.is_some_and(|arc| arc.is_preview) {
+        return None;
+    }
+    let info = reply.vod_info?;
+    let duration_ms = positive_u64(info.timelength).unwrap_or(0);
+    build_catalog(CatalogParts {
+        duration_ms,
+        stream_list: info.stream_list,
+        dash_audio: info.dash_audio,
+        dolby: info.dolby,
+        loss_less_item: info.loss_less_item,
+    })
 }
 
 #[cfg(test)]
@@ -746,5 +922,149 @@ mod tests {
         };
         let decoded = Metadata::decode(metadata.encode_to_vec().as_slice()).unwrap();
         assert_eq!(decoded, metadata);
+    }
+
+    fn unite_reply() -> PlayViewUniteReply {
+        let mut old = reply();
+        let info = old.video_info.take().unwrap();
+        PlayViewUniteReply {
+            vod_info: Some(VodInfo {
+                quality: info.quality,
+                format: info.format,
+                timelength: info.timelength,
+                video_codecid: info.video_codecid,
+                stream_list: info.stream_list,
+                dash_audio: info.dash_audio,
+                dolby: info.dolby,
+                loss_less_item: info.loss_less_item,
+                support_project: false,
+            }),
+            play_arc: Some(UnitePlayArc { is_preview: false }),
+            qn_trial_info: None,
+        }
+    }
+
+    #[test]
+    fn unite_reply_keeps_member_quality_tracks_playable() {
+        let mut trial = unite_reply();
+        let info = trial.vod_info.as_mut().unwrap();
+        for stream in &mut info.stream_list {
+            if let Some(stream_info) = stream.stream_info.as_mut() {
+                stream_info.need_vip = true;
+                stream_info.vip_free = false;
+            }
+        }
+        trial.qn_trial_info = Some(QnTrialInfo {
+            trial_able: true,
+            remaining_times: 5,
+            start: 0,
+            time_length: 28,
+        });
+        let decoded = PlayViewUniteReply::decode(trial.encode_to_vec().as_slice()).unwrap();
+        let arc = decoded.play_arc.as_ref().unwrap();
+        assert!(!arc.is_preview);
+        let trial_info = decoded.qn_trial_info.as_ref().unwrap();
+        assert!(trial_info.trial_able);
+        assert_eq!(trial_info.remaining_times, 5);
+        assert_eq!(trial_info.start, 0);
+        assert_eq!(trial_info.time_length, 28);
+        let catalog = unite_catalog(decoded).unwrap();
+        assert_eq!(
+            catalog.video.iter().map(|track| track.quality).collect::<Vec<_>>(),
+            [125, 120]
+        );
+        assert_eq!(
+            catalog.audio.iter().map(|track| track.quality).collect::<Vec<_>>(),
+            [30251, 30250, 30280]
+        );
+    }
+
+    #[test]
+    fn unite_preview_reply_falls_back_to_web() {
+        let mut preview = unite_reply();
+        preview.play_arc = Some(UnitePlayArc { is_preview: true });
+        assert!(unite_catalog(preview).is_none());
+    }
+
+    #[test]
+    fn unite_play_arc_does_not_treat_video_type_as_preview() {
+        let play_arc = PlayArc { is_preview: true }.encode_to_vec();
+        let mut reply = vec![(6 << 3) | 2, play_arc.len() as u8];
+        reply.extend_from_slice(&play_arc);
+        let decoded = PlayViewUniteReply::decode(reply.as_slice()).unwrap();
+        assert!(!decoded.play_arc.unwrap().is_preview);
+    }
+
+    #[test]
+    fn unite_request_encodes_trial_flag_and_verified_field_tags() {
+        let request = unite_request(2, 3);
+        let encoded = request.encode_to_vec();
+        let top = wire_fields(&encoded);
+        assert_eq!(
+            top.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(top[1].1.as_slice(), "main.ugc-video-detail.0.0".as_bytes());
+        assert_eq!(top[2].1.as_slice(), "main.my-history.0.0".as_bytes());
+        let vod = wire_fields(&top[0].1);
+        assert_eq!(
+            vod.iter().map(|(tag, _)| *tag).collect::<Vec<_>>(),
+            [1, 2, 3, 5, 7, 8, 9, 11]
+        );
+        let value = |tag: u64| {
+            vod.iter()
+                .find(|(field, _)| *field == tag)
+                .map(|(_, bytes)| varint_value(bytes))
+        };
+        assert_eq!(value(1), Some(2));
+        assert_eq!(value(2), Some(3));
+        assert_eq!(value(3), Some(127));
+        assert_eq!(value(5), Some(4048 | 16384));
+        assert_eq!(value(7), Some(2));
+        assert_eq!(value(8), Some(1));
+        assert_eq!(value(9), Some(2));
+        assert_eq!(value(11), Some(1));
+        assert_eq!(PlayViewUniteReq::decode(encoded.as_slice()).unwrap(), request);
+        assert_eq!(top[0].1, request.vod.as_ref().unwrap().encode_to_vec());
+    }
+
+    fn varint_value(bytes: &[u8]) -> u64 {
+        let mut index = 0;
+        read_varint(bytes, &mut index)
+    }
+
+    fn read_varint(bytes: &[u8], index: &mut usize) -> u64 {
+        let mut value = 0u64;
+        let mut shift = 0;
+        loop {
+            let byte = bytes[*index];
+            *index += 1;
+            value |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return value;
+            }
+            shift += 7;
+        }
+    }
+
+    fn wire_fields(bytes: &[u8]) -> Vec<(u64, Vec<u8>)> {
+        let mut index = 0;
+        let mut fields = Vec::new();
+        while index < bytes.len() {
+            let key = read_varint(bytes, &mut index);
+            let tag = key >> 3;
+            let wire = key & 7;
+            if wire == 0 {
+                let start = index;
+                read_varint(bytes, &mut index);
+                fields.push((tag, bytes[start..index].to_vec()));
+            } else {
+                assert_eq!(wire, 2);
+                let length = read_varint(bytes, &mut index) as usize;
+                fields.push((tag, bytes[index..index + length].to_vec()));
+                index += length;
+            }
+        }
+        fields
     }
 }
