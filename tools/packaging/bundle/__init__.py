@@ -24,7 +24,7 @@ def download(directory, name, url, checksum):
 def run(args):
     ensure(
         len(args) >= 4,
-        "Usage: packaging bundle <macos|linux|windows> <executable> <output> <resources> [app destination | mpv directory mingw bin [msix]]",
+        "Usage: packaging bundle <macos|linux|windows> <executable> <output> <resources> [app destination | mpv directory mingw bin]",
     )
     platform, binary, output, resources, *extra = args
     version = (Path(resources) / "release-version").read_text("utf-8").strip()
@@ -38,7 +38,7 @@ def run(args):
         from . import linux
 
         linux.bundle(bundle)
-    elif platform == "windows" and sys.platform == "win32" and len(extra) in (2, 3):
+    elif platform == "windows" and sys.platform == "win32" and len(extra) == 2:
         from . import windows
 
         windows.bundle(bundle, *map(Path, extra))

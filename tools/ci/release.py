@@ -10,7 +10,6 @@ from .version import MAX_U64, PLATFORMS, ReleaseVersion, platform, unsigned
 GITHUB = Path(__file__).resolve().parents[2] / ".github"
 PACKAGES = {
     "android": {
-        "giligili-android-tv.apk": "android-tv-arm64-v8a-apk",
         "giligili-android.apk": "android-arm64-v8a-apk",
     },
     "desktop": {
@@ -20,9 +19,6 @@ PACKAGES = {
         "giligili-linux-x64.flatpak": "linux-x64-flatpak",
         "giligili-macos-arm64.dmg": "macos-arm64-dmg",
         "giligili-macos-x64.dmg": "macos-x64-dmg",
-        "giligili-windows-arm64.exe": "windows-arm64-exe",
-        "giligili-windows-arm64.portable.zip": "windows-arm64-portable",
-        "giligili-windows-x64.exe": "windows-x64-exe",
         "giligili-windows-x64.portable.zip": "windows-x64-portable",
     },
     "ios": {
@@ -250,14 +246,10 @@ def build_manifest(
         for installer in (
             (GITHUB / f"{name}-installers").read_text(encoding="utf-8").splitlines()
         ):
-            required = [installer]
-            if installer.endswith(".exe"):
-                required.append(installer[:-4] + ".portable.zip")
-            for file in required:
-                if file not in PACKAGES[name]:
-                    raise ValueError(f"Unknown package {file}")
-                if PACKAGES[name][file] not in packages:
-                    raise ValueError(f"Missing required package {file}")
+            if installer not in PACKAGES[name]:
+                raise ValueError(f"Unknown package {installer}")
+            if PACKAGES[name][installer] not in packages:
+                raise ValueError(f"Missing required package {installer}")
     return {
         "schema": 1,
         "platform": name,
@@ -359,14 +351,12 @@ DESKTOP_ROWS = [
     ("macos-arm64", "macOS", "Apple Silicon"),
     ("macos-x64", "macOS", "Intel"),
     ("windows-x64", "Windows", "x64"),
-    ("windows-arm64", "Windows", "ARM64"),
     ("linux-x64", "Linux", "x64"),
     ("linux-arm64", "Linux", "ARM64"),
     ("arch-x64", "Arch Linux", "x64"),
 ]
 LABELS = {
     "dmg": "下载安装包 (.dmg)",
-    "exe": "独立安装包 (.exe)",
     "portable.zip": "便携版 (.zip)",
     "flatpak": "Flatpak",
     "pkg.tar.zst": "二进制包",
@@ -380,7 +370,7 @@ def render_release_notes(tag, repo, selected, assets_dir, commits, preview_commi
     titles = {
         "shared": "通用",
         "desktop": "Desktop",
-        "android": "Android / Android TV",
+        "android": "Android",
         "apple": "iOS / tvOS",
     }
     sections = {key: [] for key in titles}
@@ -404,13 +394,9 @@ def render_release_notes(tag, repo, selected, assets_dir, commits, preview_commi
     if "desktop" in selected:
         for target, label, arch in DESKTOP_ROWS:
             links = []
-            if target == "windows-x64" and preview_commit is None:
-                links.append(
-                    "[Microsoft Store](https://apps.microsoft.com/detail/9nwjwfppwdzq)"
-                )
             prefix = f"giligili-{target}."
             for file in present:
-                if file.startswith(prefix):
+                if file.startswith(prefix) and file in PACKAGES["desktop"]:
                     ext = file[len(prefix) :]
                     links.append(f"[{LABELS.get(ext, ext)}]({base}/{file})")
             if target == "arch-x64" and links:
@@ -421,7 +407,6 @@ def render_release_notes(tag, repo, selected, assets_dir, commits, preview_commi
     if "android" in selected:
         for file, device in [
             ("giligili-android.apk", "Android 手机 / 平板"),
-            ("giligili-android-tv.apk", "Android TV"),
         ]:
             if file in present:
                 row(device, "ARM64", [f"[安装包 (.apk)]({base}/{file})"])

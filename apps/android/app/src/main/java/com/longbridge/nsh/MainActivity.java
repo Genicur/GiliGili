@@ -191,7 +191,7 @@ public final class MainActivity extends Activity {
         launch.put("report_home", launchTiming != null);
         if (screenshot != null) {
             launch.put("screenshot_route", screenshot.route());
-            launch.put("screenshot_signed_in", getPackageName().equals("io.github.giligili"));
+            launch.put("screenshot_signed_in", getPackageName().equals("io.github.gili"));
         }
         launch.put("secure_storage", CredentialStore.initialize());
         launch.put("offline", !tv);

@@ -10,9 +10,9 @@ expected AS (
  GROUP BY display_frame_token
 ), frames AS (
  SELECT a.upid, a.layer_name, a.surface_frame_token, a.ts, a.dur, a.on_time_finish, a.jank_type, a.present_type,
- CASE WHEN INSTR(a.layer_name, 'io.github.giligili/com.longbridge.nsh.MainActivity') > 0
+ CASE WHEN INSTR(a.layer_name, 'io.github.gili/com.longbridge.nsh.MainActivity') > 0
            AND INSTR(a.layer_name, 'SurfaceView') > 0 THEN 'video_surface_candidate'
-      WHEN INSTR(a.layer_name, 'io.github.giligili/com.longbridge.nsh.MainActivity') > 0
+      WHEN INSTR(a.layer_name, 'io.github.gili/com.longbridge.nsh.MainActivity') > 0
            AND INSTR(a.layer_name, 'SurfaceView') = 0 THEN 'main_window_candidate'
       ELSE 'other_app_surface' END AS class,
  CASE WHEN e.matches = 1 THEN e.deadline END AS deadline,

@@ -128,39 +128,61 @@ class AssetTests(unittest.TestCase):
             existing,
         )
 
-    def test_android_downgrade(self):
+    def test_android_package(self):
         (self.root / "giligili-android.apk").write_bytes(b"apk-bytes")
-        with self.assertRaises(ValueError):
-            self.build("android")
         (self.root / "giligili-android-tv.apk").write_bytes(b"tv-apk")
         result = self.build("android")
         self.assertEqual(
             (result["schema"], result["platform"], result["build"]), (1, "android", 3)
         )
+        self.assertEqual(list(result["packages"]), ["android-arm64-v8a-apk"])
         self.assertEqual(result["packages"]["android-arm64-v8a-apk"]["size"], 9)
-        self.assertEqual(result["packages"]["android-tv-arm64-v8a-apk"]["size"], 6)
         existing = self.root / "stable.json"
         existing.write_text(json.dumps(result))
         for version, build in [("0.1.9", 4), ("0.2.0", 2)]:
             with self.assertRaises(ValueError):
                 self.build("android", version, build, existing)
 
+    def test_android_requires_phone_apk(self):
+        (self.root / "giligili-android-tv.apk").write_bytes(b"tv-apk")
+        with self.assertRaises(ValueError):
+            self.build("android")
+
     def test_windows_portable(self):
-        for file in (r.GITHUB / "desktop-installers").read_text().splitlines():
-            (self.root / file).write_bytes(b"installer")
+        installers = (r.GITHUB / "desktop-installers").read_text().splitlines()
+        file = "giligili-windows-x64.portable.zip"
+        self.assertIn(file, installers)
+        for installer in installers:
+            if installer != file:
+                (self.root / installer).write_bytes(b"installer")
         with self.assertRaises(ValueError):
             self.build("desktop")
-        for arch in ("x64", "arm64"):
-            (self.root / f"giligili-windows-{arch}.portable.zip").write_bytes(b"zip")
+        (self.root / file).write_bytes(b"zip")
         packages = self.build("desktop")["packages"]
+        self.assertEqual(packages["windows-x64-portable"]["name"], file)
+        self.assertEqual(
+            [key for key in packages if key.startswith("windows-")],
+            ["windows-x64-portable"],
+        )
         notes = r.render_release_notes("v0.2.0", self.repo, {"desktop"}, self.root, [])
-        for arch in ("x64", "arm64"):
-            self.assertEqual(
-                packages[f"windows-{arch}-exe"]["name"], f"giligili-windows-{arch}.exe"
-            )
-            file = f"giligili-windows-{arch}.portable.zip"
-            self.assertEqual(packages[f"windows-{arch}-portable"]["name"], file)
-            self.assertIn(f"v0.2.0/{file})", notes)
+        self.assertIn(f"v0.2.0/{file})", notes)
+        for text in ("独立安装包", "Microsoft Store", "Windows** | ARM64"):
+            self.assertNotIn(text, notes)
+        legacy = [
+            "giligili-windows-x64.exe",
+            "giligili-windows-arm64.exe",
+            "giligili-windows-arm64.portable.zip",
+        ]
+        for name in legacy:
+            (self.root / name).write_bytes(b"legacy")
+        rebuilt = self.build("desktop")["packages"]
+        self.assertEqual(
+            [key for key in rebuilt if key.startswith("windows-")],
+            ["windows-x64-portable"],
+        )
+        notes = r.render_release_notes("v0.2.0", self.repo, {"desktop"}, self.root, [])
+        for name in legacy:
+            self.assertNotIn(name, notes)
 
     def test_notes(self):
         for file in [
@@ -179,12 +201,17 @@ class AssetTests(unittest.TestCase):
         )
         for text in [
             "### 通用\n- fix shared cache",
-            "### Android / Android TV\n- feat android pip",
+            "### Android\n- feat android pip",
             "| **Android 手机 / 平板** | ARM64 |",
-            "| **Android TV** | ARM64 |",
             "giligili-android.apk",
-            "giligili-android-tv.apk",
         ]:
             self.assertIn(text, notes)
-        for text in ["fix desktop tray", "Universal", "giligili-macos-arm64.dmg"]:
+        for text in [
+            "fix desktop tray",
+            "Universal",
+            "giligili-macos-arm64.dmg",
+            "Android / Android TV",
+            "Android TV",
+            "giligili-android-tv.apk",
+        ]:
             self.assertNotIn(text, notes)

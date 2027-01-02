@@ -29,10 +29,6 @@ def main(args):
             from . import interpolation
 
             interpolation.pack(Path(binary), Path(source), Path(target))
-        case ["store"]:
-            from . import store
-
-            store.run()
         case ["stage", repository, branch, commit, destination, *rest] if (
             len(rest) <= 1
         ):
@@ -52,7 +48,7 @@ def main(args):
             github.stage(repository, branch, commit, Path(destination), *rest)
         case _:
             raise ValueError(
-                "Usage: packaging stage <repository> <branch> <commit> <destination> [platforms] | packaging store | packaging aur ... | packaging bundle ... | packaging build-libmpv <directory> | packaging pack-frontend <binary> <target> | packaging pack-rife <binary> <source> <target>"
+                "Usage: packaging stage <repository> <branch> <commit> <destination> [platforms] | packaging aur ... | packaging bundle ... | packaging build-libmpv <directory> | packaging pack-frontend <binary> <target> | packaging pack-rife <binary> <source> <target>"
             )
 
 

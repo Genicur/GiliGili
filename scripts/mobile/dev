@@ -12,7 +12,7 @@ RUST=1.100.0
 NDK=30.0.16248370
 GRADLE=9.6.0
 TOOLS=36.0.0
-PACKAGE=io.github.giligili
+PACKAGE=io.github.gili
 ACTIVITY=$PACKAGE/com.longbridge.nsh.MainActivity
 export MOBILE ROOT
 runtime_key=
@@ -391,9 +391,8 @@ build_apk() {
     flock 9
     stage_java
     if [[ $variant == release && ${GILIGILI_TABLET_PREVIEW:-0} != 1 ]]; then
-        android_gradle :app:assembleRelease :app:assembleTv
+        android_gradle :app:assembleRelease
         finish_apk release "$arch"
-        finish_apk tv "$arch"
     else
         android_gradle ":app:assemble${variant^}"
         finish_apk "$variant" "$arch" "${3:-}"
@@ -453,7 +452,7 @@ instrument() {
         result="$MOBILE/tmp/logs/DeviceTest-$serial.txt"
         adb -s "$serial" install -r "$MOBILE/build/instrument.apk"
         adb -s "$serial" install -r -t "$MOBILE/build/instrument-test.apk"
-        timeout 150 adb -s "$serial" shell am instrument -w -e imageTrace "${GILIGILI_IMAGE_TRACE:-false}" "$PACKAGE.test/$PACKAGE.DeviceTest" \
+        timeout 150 adb -s "$serial" shell am instrument -w -e imageTrace "${GILIGILI_IMAGE_TRACE:-false}" "$PACKAGE.test/io.github.giligili.DeviceTest" \
             | tr -d '\r' | tee "$result"
         if ! grep -qx 'INSTRUMENTATION_RESULT: failed=0' "$result" ||
             ! grep -qx 'INSTRUMENTATION_RESULT: status=ok' "$result" ||

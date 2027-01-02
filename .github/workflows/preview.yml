@@ -179,7 +179,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.portable.zip,giligili-*.dmg,giligili-*.ggf,giligili-android.apk,giligili-android-tv.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
+          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.portable.zip,giligili-*.dmg,giligili-*.ggf,giligili-android.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
           merge-multiple: true
           skip-decompress: true
           path: packages
@@ -196,9 +196,8 @@ jobs:
                 files+=("${installers[@]/#/packages/}")
                 if [[ "$platform" == desktop ]]; then
                   for installer in "${installers[@]}"; do
-                    files+=("packages/${installer%.*}-tui.ggf" "packages/${installer%.*}-web.ggf")
-                    if [[ "$installer" == *.exe ]]; then
-                      files+=("packages/${installer%.exe}.portable.zip")
+                    if [[ "$installer" != *.portable.zip ]]; then
+                      files+=("packages/${installer%.*}-tui.ggf" "packages/${installer%.*}-web.ggf")
                     fi
                   done
                 fi

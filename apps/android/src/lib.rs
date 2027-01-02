@@ -18,9 +18,9 @@ const PACKAGE: &str = if cfg!(all(
     feature = "screenshots",
     not(feature = "screenshots-signed-in")
 )) {
-    "io.github.giligili.screenshots"
+    "io.github.gili.screenshots"
 } else {
-    "io.github.giligili"
+    "io.github.gili"
 };
 
 #[unsafe(no_mangle)]

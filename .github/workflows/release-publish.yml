@@ -15,7 +15,7 @@ on:
         type: boolean
         default: true
       android:
-        description: Publish Android / Android TV
+        description: Publish Android
         type: boolean
         default: false
       ios:
@@ -47,8 +47,6 @@ jobs:
       android_build: ${{ steps.stage.outputs.android_build }}
       ios_build: ${{ steps.stage.outputs.ios_build }}
       tvos_build: ${{ steps.stage.outputs.tvos_build }}
-      build_run: ${{ steps.stage.outputs.build_run }}
-      store: ${{ steps.stage.outputs.store }}
       aur: ${{ steps.stage.outputs.aur }}
       flatpak: ${{ steps.flatpak.outputs.ready }}
 
@@ -178,16 +176,12 @@ jobs:
           declare -A labels=(
             [giligili-macos-arm64.dmg]='macOS · Apple 芯片 · DMG'
             [giligili-macos-x64.dmg]='macOS · Intel 芯片 · DMG'
-            [giligili-windows-x64.exe]='Windows · x64 · EXE'
-            [giligili-windows-arm64.exe]='Windows · ARM64 · EXE'
             [giligili-windows-x64.portable.zip]='Windows · x64 · 便携版 ZIP'
-            [giligili-windows-arm64.portable.zip]='Windows · ARM64 · 便携版 ZIP'
             [giligili-linux-x64.AppImage]='Linux · x64 · AppImage'
             [giligili-linux-arm64.AppImage]='Linux · ARM64 · AppImage'
             [giligili-linux-x64.flatpak]='Linux · x64 · Flatpak'
             [giligili-arch-x64.pkg.tar.zst]='Arch Linux · x64 · 二进制包'
             [giligili-android.apk]='Android 手机 / 平板 · ARM64 · APK'
-            [giligili-android-tv.apk]='Android TV · ARM64 · APK'
             [giligili-ios-arm64.app.zip]='iOS · ARM64 · App'
             [giligili-ios-arm64.ipa]='iOS · ARM64 · IPA'
             [giligili-tvos-arm64.app.zip]='tvOS · ARM64 · App'
@@ -329,29 +323,6 @@ jobs:
     secrets:
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-
-  submit_store:
-    name: Dispatch Microsoft Store submission
-    needs: publish
-    if: ${{ needs.publish.outputs.store == 'true' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    steps:
-      - name: Submit the verified build to Microsoft Store
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BUILD_RUN: ${{ needs.publish.outputs.build_run }}
-        run: |
-          if [[ ! $BUILD_RUN =~ ^([1-9][0-9]*):([1-9][0-9]*)$ ]]; then
-            printf 'Missing or invalid verified release build run and attempt.\n' >&2
-            exit 1
-          fi
-          gh workflow run microsoft-store.yml --repo "$GITHUB_REPOSITORY" --ref main \
-            --raw-field operation=submit-store \
-            --raw-field "source_build_run_id=${BASH_REMATCH[1]}" \
-            --raw-field "source_build_run_attempt=${BASH_REMATCH[2]}"
 
   publish_aur:
     name: Publish AUR packages

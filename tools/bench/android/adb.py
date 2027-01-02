@@ -10,7 +10,7 @@ from ..core import process
 from ..report import ensure
 from . import parse
 
-PACKAGE = "io.github.giligili"
+PACKAGE = "io.github.gili"
 ACTIVITY = PACKAGE + "/com.longbridge.nsh.MainActivity"
 BILIBILI_PACKAGE = "tv.danmaku.bili"
 PILIPLUS_PACKAGE = "com.example.piliplus"

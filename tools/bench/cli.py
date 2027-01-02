@@ -298,7 +298,7 @@ def showcase_scenarios(actions, system):
             target(sub)
             thermal(sub)
             for key, package in (
-                ("giligili", "io.github.giligili"),
+                ("giligili", "io.github.gili"),
                 ("bilibili", "tv.danmaku.bili"),
                 ("piliplus", "com.example.piliplus"),
             ):

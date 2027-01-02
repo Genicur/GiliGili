@@ -8,7 +8,6 @@ from tempfile import TemporaryDirectory
 
 from . import ROOT, ensure
 
-MSIX_NAME = "giligili-windows-x64.msix"
 ARCH_BINARY = "giligili-arch-x64.pkg.tar.zst"
 PLATFORMS = ("desktop", "android", "ios", "tvos")
 
@@ -196,10 +195,8 @@ def has_platform_installers(platform, artifacts):
     for name in installers(platform):
         if name not in names:
             return False
-        if platform == "desktop":
-            stem, dot, ext = name.rpartition(".")
-            if not dot or (ext == "exe" and f"{stem}.portable.zip" not in names):
-                return False
+        if platform == "desktop" and not name.endswith(".portable.zip"):
+            stem = name.rsplit(".", 1)[0]
             if any(f"{stem}-{mode}.ggf" not in names for mode in ("tui", "web")):
                 return False
     return True
@@ -216,9 +213,9 @@ def artifact_directory(platform, name):
     if platform == "desktop":
         if ext == "tar.gz" and package in ("aur", "bin-aur"):
             return "aur"
-        if ext != "msix" and package.startswith(
-            ("linux-", "macos-", "windows-", "arch-")
-        ):
+        if package.startswith("windows-"):
+            return "release" if name == "giligili-windows-x64.portable.zip" else None
+        if package.startswith(("linux-", "macos-", "arch-")):
             return "release"
     elif platform == "android":
         if name in installers(platform):
@@ -285,7 +282,6 @@ def stage(repository, branch, commit, destination, platforms_arg=None):
             f"No successful {platform} build for {commit} on {branch}.",
         )
 
-    store = False
     confirmed = set()
     with TemporaryDirectory(prefix=".giligili-release-", dir=destination.parent) as tmp:
         staging = Path(tmp) / "packages"
@@ -293,8 +289,6 @@ def stage(repository, branch, commit, destination, platforms_arg=None):
             identifier = run["id"]
             for artifact in cache[identifier]:
                 name = artifact["name"]
-                if platform == "desktop" and name == MSIX_NAME:
-                    store = True
                 if folder := artifact_directory(platform, name):
                     target = staging / folder / name
                     target.parent.mkdir(parents=True, exist_ok=True)
@@ -312,13 +306,6 @@ def stage(repository, branch, commit, destination, platforms_arg=None):
     for platform in PLATFORMS:
         print(f"{platform}={str(platform in selected).lower()}")
         print(f"{platform}_build={read_build_meta(destination, platform)}")
-    desktop = selected.get("desktop")
-    print(
-        f"build_run={desktop['id']}:{desktop['run_attempt']}"
-        if desktop
-        else "build_run="
-    )
-    print(f"store={str(store).lower()}")
     aur = (
         "desktop" in selected
         and (destination / "release" / ARCH_BINARY).is_file()
@@ -328,23 +315,3 @@ def stage(repository, branch, commit, destination, platforms_arg=None):
         )
     )
     print(f"aur={str(aur).lower()}")
-
-
-def fetch_msix(repository, branch, run_id, expected_attempt, destination):
-    github = GitHub(repository, branch)
-    run = github.run(run_id)
-    ensure(
-        expected_attempt is None or expected_attempt == run["run_attempt"],
-        f"Run {run_id} is no longer at its expected attempt.",
-    )
-    packages = [a for a in github.artifacts(run_id) if a["name"] == MSIX_NAME]
-    ensure(packages, f"Run {run_id} lacks {MSIX_NAME}.")
-    ensure(len(packages) == 1, f"Run {run_id} has multiple {MSIX_NAME} artifacts.")
-    github.download(packages[0], destination)
-    github.confirm(run)
-    return github.api(
-        f"contents/Cargo.toml?ref={run['head_sha']}",
-        "GitHub: reading the build workspace manifest",
-        "-H",
-        "Accept: application/vnd.github.raw+json",
-    )

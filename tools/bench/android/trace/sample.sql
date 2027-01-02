@@ -1,7 +1,7 @@
 CREATE TABLE trace_bounds(start_ts INTEGER, end_ts INTEGER);
 INSERT INTO trace_bounds VALUES(1000000000,1100000000);
 CREATE TABLE process(upid INTEGER,pid INTEGER,name TEXT);
-INSERT INTO process VALUES(1,100,'io.github.giligili'),(2,200,'/system/bin/surfaceflinger'),(3,300,'private.other');
+INSERT INTO process VALUES(1,100,'io.github.gili'),(2,200,'/system/bin/surfaceflinger'),(3,300,'private.other');
 CREATE TABLE thread(utid INTEGER,tid INTEGER,upid INTEGER,name TEXT);
 INSERT INTO thread VALUES(10,100,1,'private-main-name'),(11,101,1,'RenderThread'),(12,102,1,'nsh-images-0'),(13,103,1,'private-worker'),(30,300,3,'RenderThread');
 CREATE TABLE sched(ts INTEGER,dur INTEGER,utid INTEGER);
@@ -10,13 +10,13 @@ CREATE TABLE actual_frame_timeline_slice(upid INTEGER,surface_frame_token INTEGE
 CREATE TABLE expected_frame_timeline_slice(upid INTEGER,surface_frame_token INTEGER,layer_name TEXT,ts INTEGER,dur INTEGER);
 CREATE TABLE stats(name TEXT,severity TEXT,value INTEGER);
 INSERT INTO stats VALUES('test_loss','data_loss',3),('test_error','error',2),('test_info','info',999);
-INSERT INTO actual_frame_timeline_slice VALUES(1,11,21,'TX - io.github.giligili/com.longbridge.nsh.MainActivity#private',1000000000,15000000,1,'None','On-time Present');
-INSERT INTO actual_frame_timeline_slice VALUES(1,12,22,'TX - io.github.giligili/com.longbridge.nsh.MainActivity#private',1020000000,25000000,0,'App Deadline Missed','Late Present');
-INSERT INTO actual_frame_timeline_slice VALUES(1,13,23,'SurfaceView[io.github.giligili/com.longbridge.nsh.MainActivity](BLAST)#private',1050000000,10000000,1,'None','On-time Present');
+INSERT INTO actual_frame_timeline_slice VALUES(1,11,21,'TX - io.github.gili/com.longbridge.nsh.MainActivity#private',1000000000,15000000,1,'None','On-time Present');
+INSERT INTO actual_frame_timeline_slice VALUES(1,12,22,'TX - io.github.gili/com.longbridge.nsh.MainActivity#private',1020000000,25000000,0,'App Deadline Missed','Late Present');
+INSERT INTO actual_frame_timeline_slice VALUES(1,13,23,'SurfaceView[io.github.gili/com.longbridge.nsh.MainActivity](BLAST)#private',1050000000,10000000,1,'None','On-time Present');
 INSERT INTO actual_frame_timeline_slice VALUES(2,0,21,NULL,1000000000,20000000,1,'None','On-time Present');
 INSERT INTO actual_frame_timeline_slice VALUES(2,0,22,NULL,1020000000,40000000,1,'None','Late Present');
 INSERT INTO actual_frame_timeline_slice VALUES(2,0,23,NULL,1050000000,20000000,1,'None','On-time Present');
 INSERT INTO actual_frame_timeline_slice VALUES(3,14,24,'private-content-url',1000000000,10000000,0,'Private','Late Present');
-INSERT INTO expected_frame_timeline_slice VALUES(1,11,'TX - io.github.giligili/com.longbridge.nsh.MainActivity#private',1000000000,16666667);
-INSERT INTO expected_frame_timeline_slice VALUES(1,12,'TX - io.github.giligili/com.longbridge.nsh.MainActivity#private',1020000000,16666667);
-INSERT INTO expected_frame_timeline_slice VALUES(1,13,'SurfaceView[io.github.giligili/com.longbridge.nsh.MainActivity](BLAST)#private',1050000000,16666667);
+INSERT INTO expected_frame_timeline_slice VALUES(1,11,'TX - io.github.gili/com.longbridge.nsh.MainActivity#private',1000000000,16666667);
+INSERT INTO expected_frame_timeline_slice VALUES(1,12,'TX - io.github.gili/com.longbridge.nsh.MainActivity#private',1020000000,16666667);
+INSERT INTO expected_frame_timeline_slice VALUES(1,13,'SurfaceView[io.github.gili/com.longbridge.nsh.MainActivity](BLAST)#private',1050000000,16666667);

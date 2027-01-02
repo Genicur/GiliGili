@@ -33,7 +33,7 @@ IGNORED = {
             "website",
             "release-publish",
             "flatpak",
-            "microsoft-store",
+            "artifacts",
             "rife",
             "full-tests",
         )

@@ -381,7 +381,7 @@ jobs:
           key: android-gradle-${{ hashFiles('apps/android/**/*.gradle', 'apps/android/gradle.properties', 'scripts/mobile/dev') }}
           restore-keys: android-gradle-
 
-      - name: Build unsigned Android and Android TV APKs
+      - name: Build unsigned Android APK
         run: |
           if [[ -n "$PREVIEW_VERSION" ]]; then
             scripts/ci preview-version "$PREVIEW_VERSION"
@@ -394,9 +394,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: android-signing-input
-          path: |
-            dist/GiliGili-release-${{ env.ANDROID_ABI }}.apk
-            dist/GiliGili-tv-${{ env.ANDROID_ABI }}.apk
+          path: dist/GiliGili-release-${{ env.ANDROID_ABI }}.apk
           compression-level: 0
           retention-days: 1
           overwrite: true
@@ -413,22 +411,14 @@ jobs:
   sign_android:
     needs: android
     if: "!cancelled() && needs.android.result == 'success' && github.ref == 'refs/heads/main' && inputs.sign_android"
-    name: Sign ${{ matrix.platform }} APK
-    strategy:
-      matrix:
-        include:
-          - platform: android
-            variant: release
-          - platform: android-tv
-            variant: tv
+    name: Sign Android APK
     runs-on: ubuntu-24.04
     environment: android-signing
     timeout-minutes: 10
     permissions: {}
     env:
       ANDROID_ABI: ${{ inputs.android_abi }}
-      VARIANT: ${{ matrix.variant }}
-      ARTIFACT_NAME: giligili-${{ matrix.platform }}${{ inputs.android_abi != 'arm64-v8a' && format('-{0}', inputs.android_abi) || '' }}.apk
+      ARTIFACT_NAME: giligili-android${{ inputs.android_abi != 'arm64-v8a' && format('-{0}', inputs.android_abi) || '' }}.apk
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -446,8 +436,9 @@ jobs:
           set -euo pipefail
           : "${ANDROID_KEYSTORE_BASE64:?}" "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_CERT_SHA256:?}"
           tools="$ANDROID_HOME/build-tools/36.0.0"
-          keystore=$(mktemp "$RUNNER_TEMP/android-release.XXXXXXXX")
-          trap 'rm -f "$keystore"' EXIT
+          keystore_dir=$(mktemp -d "$RUNNER_TEMP/android-release.XXXXXXXX")
+          trap 'rm -rf "$keystore_dir"' EXIT
+          keystore="$keystore_dir/release.p12"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           unset ANDROID_KEYSTORE_BASE64
           mkdir -p dist
@@ -455,7 +446,7 @@ jobs:
           "$tools/apksigner" sign --ks "$keystore" --ks-type PKCS12 \
             --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
             --key-pass env:ANDROID_KEYSTORE_PASSWORD --v4-signing-enabled false \
-            --out "$apk" "input/GiliGili-$VARIANT-$ANDROID_ABI.apk"
+            --out "$apk" "input/GiliGili-release-$ANDROID_ABI.apk"
           unset ANDROID_KEYSTORE_PASSWORD
           "$tools/zipalign" -c -P 16 4 "$apk"
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/certificates.txt"
@@ -523,7 +514,7 @@ jobs:
     needs: plan
     outputs:
       digest: ${{ steps.web.outputs.digest }}
-    if: needs.plan.outputs.macos == 'true' || needs.plan.outputs.linux == 'true' || needs.plan.outputs.windows == 'true'
+    if: needs.plan.outputs.macos == 'true' || needs.plan.outputs.linux == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -712,7 +703,7 @@ jobs:
         shell: bash
         env:
           PREVIEW_VERSION: ${{ inputs.preview_version }}
-        run: |
+        run: &build-release-command |
           if [[ -n "$PREVIEW_VERSION" ]]; then
             if [[ $RUNNER_OS == Windows ]]; then
               python -B -m tools.ci preview-version "$PREVIEW_VERSION"
@@ -861,7 +852,7 @@ jobs:
       - *upload-installer
 
   windows:
-    needs: [plan, web_assets]
+    needs: [plan]
     if: needs.plan.outputs.windows == 'true'
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
@@ -874,17 +865,10 @@ jobs:
             target: x86_64-pc-windows-gnu
             cpu: x64
             msystem: UCRT64
-            msix: giligili-windows-x64.msix
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            cpu: arm64
-            msystem: CLANGARM64
     env:
       BUILD_SYSTEM: ${{ matrix.runner }}-${{ matrix.msystem }}
       RUST_TARGET: ${{ matrix.target }}
-      ARTIFACT_NAME: giligili-windows-${{ matrix.cpu }}.exe
-      PORTABLE_NAME: giligili-windows-${{ matrix.cpu }}.portable.zip
-      WINDOWS_MSIX_NAME: ${{ inputs.preview_version == '' && matrix.msix || '' }}
+      ARTIFACT_NAME: giligili-windows-x64.portable.zip
       RELEASE_PROFILE: dist
 
     steps:
@@ -921,35 +905,24 @@ jobs:
       - *install-rust
       - *cache-rust
       - uses: ./.github/actions/build-libmpv
-      - *frontends
-      - *restore-installer
-      - *build-release
+
+      - name: Build release
+        shell: bash
+        env:
+          PREVIEW_VERSION: ${{ inputs.preview_version }}
+        run: *build-release-command
 
       - name: Build Windows packages
         shell: pwsh
-        env:
-          INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
-          INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $inno = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
-          curl.exe --fail --location --retry 3 --output $inno $env:INNO_URL
-          if ((Get-FileHash $inno -Algorithm SHA256).Hash -ne $env:INNO_SHA256) {
-            throw 'Unexpected Inno Setup installer checksum'
-          }
-          $install = Start-Process $inno -ArgumentList '/VERYSILENT', '/NORESTART', '/SUPPRESSMSGBOXES', '/ALLUSERS' -Wait -PassThru
-          if ($install.ExitCode -ne 0) {
-            throw "Inno Setup installation exited with code $($install.ExitCode)."
-          }
-          $msix = @()
-          if ($env:WINDOWS_MSIX_NAME) { $msix += "dist/$env:WINDOWS_MSIX_NAME" }
-          python -B -m tools.packaging bundle windows "$env:RELEASE_BINARY" "dist/$env:ARTIFACT_NAME" "$env:RELEASE_RESOURCES" "$env:MPV_DIR" "$env:MINGW_BIN" @msix
+          python -B -m tools.packaging bundle windows "$env:RELEASE_BINARY" "dist/$env:ARTIFACT_NAME" "$env:RELEASE_RESOURCES" "$env:MPV_DIR" "$env:MINGW_BIN"
 
       - name: Verify portable storage and upgrade
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $zip = "dist/$env:PORTABLE_NAME"
+          $zip = "dist/$env:ARTIFACT_NAME"
           $app = Join-Path $env:RUNNER_TEMP 'GiliGili 便携版'
           Expand-Archive -LiteralPath $zip -DestinationPath $app
           & "$app/bin/gili.exe" default gui
@@ -965,16 +938,9 @@ jobs:
             throw 'Moved portable app wrote to the wrong directory'
           }
 
-      - *upload-tui
-      - *upload-web
-      - *upload-desktop
       - uses: ./.github/actions/upload-release-file
         with:
-          name: ${{ env.PORTABLE_NAME }}
-      - if: env.WINDOWS_MSIX_NAME != ''
-        uses: ./.github/actions/upload-release-file
-        with:
-          name: ${{ env.WINDOWS_MSIX_NAME }}
+          name: ${{ env.ARTIFACT_NAME }}
 
   macos:
     needs: [plan, route, apple_host, web_assets]

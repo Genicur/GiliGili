@@ -269,7 +269,7 @@ def state(power, activity, exists):
     if exists:
         for line in activity.splitlines():
             if re.search(r"(?:mResumedActivity|topResumedActivity)\s*[:=]", line):
-                if re.search(r"\bio\.github\.giligili/", line):
+                if re.search(r"\bio\.github\.gili/", line):
                     app = "foreground"
                     break
                 app = "background"

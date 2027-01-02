@@ -1,6 +1,4 @@
 import ctypes
-import os
-import re
 import shutil
 import sys
 from ctypes import POINTER, byref, c_uint, c_void_p, c_wchar_p
@@ -8,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from .. import ROOT, SCRIPTS, ensure, mpv, store
+from .. import ROOT, SCRIPTS, ensure
 from ..process import execute
 
 
@@ -47,24 +45,6 @@ def product(binary, version):
     return field("ProductName")
 
 
-def tool(name):
-    if path := shutil.which(name):
-        return Path(path)
-    ensure("ProgramFiles(x86)" in os.environ, "Missing ProgramFiles(x86)")
-    base = Path(os.environ["ProgramFiles(x86)"])
-    if name == "ISCC.exe":
-        compiler = base / "Inno Setup 6" / name
-        ensure(compiler.is_file(), "Install Inno Setup 6.6 or later")
-        return compiler
-    choices = {}
-    for directory in (base / "Windows Kits/10/bin").iterdir():
-        path = directory / "x64" / name
-        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", directory.name) and path.is_file():
-            choices[tuple(map(int, directory.name.split(".")))] = path
-    ensure(choices, f"Install the Windows SDK for {name}")
-    return choices[max(choices)]
-
-
 def output(path, extension):
     ensure(path.suffix.lower() == "." + extension, f"Expected .{extension} output")
     path = path.absolute()
@@ -84,10 +64,12 @@ def portable_zip(payload, path):
             archive.write(payload / "launcher.exe", name)
 
 
-def bundle(spec, mpv_dir, mingw, msix=None):
-    name = product(spec.binary, spec.version)
-    installer = output(spec.output, "exe")
-    resources = spec.resources.absolute()
+def bundle(spec, mpv_dir, mingw):
+    path = output(spec.output, "zip")
+    ensure(
+        path.name.endswith(".portable.zip"), "Expected .portable.zip output"
+    )
+    product(spec.binary, spec.version)
     scripts = SCRIPTS / "windows"
     with TemporaryDirectory() as tmp:
         payload = Path(tmp)
@@ -119,40 +101,4 @@ def bundle(spec, mpv_dir, mingw, msix=None):
             "-o",
             launcher,
         )
-        portable_zip(payload, installer.with_suffix(".portable.zip"))
-        arch = "arm64" if mpv.target_arch() == "aarch64" else "x64compatible"
-        execute(
-            tool("ISCC.exe"),
-            f"/O{installer.parent}",
-            f"/F{installer.stem}",
-            f"/DAPP_ARCH={arch}",
-            f"/DAPP_DIR={payload}",
-            f"/DAPP_ICON={resources / 'giligili.ico'}",
-            f"/DAPP_WIZARD_ICON={resources / 'installer-logo.png'}",
-            f"/DAPP_NAME={name}",
-            f"/DAPP_VERSION={spec.version}",
-            f"/DWINDOWS_VERSION={spec.short_version}.0",
-            scripts / "installer.iss",
-        )
-        launcher.unlink()
-        if msix:
-            path = output(msix, "msix")
-            (payload / store.APPX_MANIFEST).write_bytes(
-                store.package_manifest(spec.version).encode()
-            )
-            assets = payload / "msix-assets"
-            assets.mkdir()
-            for entry in (resources / "msix-assets").iterdir():
-                shutil.copyfile(entry, assets / entry.name)
-            execute(
-                tool("MakePri.exe"),
-                "new",
-                "/pr",
-                payload,
-                "/cf",
-                scripts / "priconfig.xml",
-                "/of",
-                payload / "resources.pri",
-                "/o",
-            )
-            execute(tool("MakeAppx.exe"), "pack", "/o", "/d", payload, "/p", path)
+        portable_zip(payload, path)

@@ -1,9 +1,11 @@
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 from tools.packaging import SCRIPTS
-from tools.packaging.bundle import linux_deps, macos
+from tools.packaging.bundle import Bundle, linux_deps, macos, run, windows
 
 
 class BundleTests(unittest.TestCase):
@@ -73,3 +75,70 @@ class BundleTests(unittest.TestCase):
     def test_only_duplicate_rpaths_removed(self):
         data = "cmd LC_RPATH\n path a b (offset 12)\ncmd LC_OTHER\n path a b (offset 12)\ncmd LC_RPATH\n path a b (offset 12)"
         self.assertEqual(macos.duplicate_paths(data), ["a b"])
+
+    def test_windows_portable_zip_layout(self):
+        with TemporaryDirectory() as tmp:
+            payload = Path(tmp) / "payload"
+            payload.mkdir()
+            for name in (
+                "giligili.exe",
+                "libmpv-2.dll",
+                "vulkan-1.dll",
+                "launcher.exe",
+                "notes.txt",
+            ):
+                (payload / name).write_bytes(name.encode())
+            target = Path(tmp) / "out" / "giligili-windows-x64.portable.zip"
+            target.parent.mkdir()
+            windows.portable_zip(payload, target)
+            with ZipFile(target) as archive:
+                self.assertEqual(
+                    sorted(archive.namelist()),
+                    [
+                        "bin/gili.exe",
+                        "bin/giligili.exe",
+                        "giligili.exe",
+                        "libmpv-2.dll",
+                        "portable.flag",
+                        "vulkan-1.dll",
+                    ],
+                )
+                self.assertEqual(archive.read("portable.flag"), b"")
+                self.assertEqual(archive.read("bin/gili.exe"), b"launcher.exe")
+                self.assertEqual(archive.read("bin/giligili.exe"), b"launcher.exe")
+                self.assertEqual(archive.read("giligili.exe"), b"giligili.exe")
+
+    def test_windows_bundle_accepts_only_portable_zip_output(self):
+        for name, message in (
+            ("GiliGili-Setup.exe", "Expected .zip output"),
+            ("giligili-windows-x64.zip", "Expected .portable.zip output"),
+        ):
+            with TemporaryDirectory() as tmp:
+                spec = Bundle(
+                    Path(tmp) / "giligili.exe",
+                    Path(tmp) / name,
+                    Path(tmp),
+                    "1.2.3",
+                    "1.2.3",
+                )
+                with self.assertRaisesRegex(ValueError, message):
+                    windows.bundle(spec, Path(tmp), Path(tmp))
+                self.assertEqual(list(Path(tmp).glob("*.zip")), [])
+                self.assertEqual(list(Path(tmp).glob("*.exe")), [])
+
+    def test_windows_bundle_rejects_msix_argument(self):
+        with TemporaryDirectory() as tmp:
+            resources = Path(tmp)
+            (resources / "release-version").write_text("1.2.3")
+            with self.assertRaisesRegex(ValueError, "Unsupported bundle platform"):
+                run(
+                    [
+                        "windows",
+                        "giligili.exe",
+                        "out.portable.zip",
+                        str(resources),
+                        "mpv",
+                        "mingw",
+                        "out.msix",
+                    ]
+                )
