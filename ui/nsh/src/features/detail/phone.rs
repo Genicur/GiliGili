@@ -2008,17 +2008,36 @@ mod tests {
         Ok(())
     }
 
+    fn danmaku_base_size(ui: &Headless) -> Result<Option<f64>, String> {
+        let player = ui
+            .screen()
+            .native_component("id:native-player")?
+            .ok_or("video")?;
+        Ok(player.props.get("danmakuBaseSize").and_then(Value::as_f64))
+    }
+
+    #[test]
+    fn inline_danmaku_size_follows_the_expanded_player_width() -> Result<(), String> {
+        for os in [Os::Android, Os::Ios] {
+            let (_private, mut ui) = start_phone(os)?;
+            emit_video_size(&mut ui, 1920, 1080)?;
+            assert_eq!(danmaku_base_size(&ui)?, None);
+            emit_video_size(&mut ui, 1080, 1440)?;
+            assert!(node_height(&ui, "id:native-player")? > 390.);
+            let size = danmaku_base_size(&ui)?.ok_or("missing inline portrait size")?;
+            assert!((size - 390. / 22.).abs() < 0.01);
+            ui.press("id:detail-tab-1")?;
+            assert_eq!(danmaku_base_size(&ui)?, None);
+            ui.press("id:detail-stage-handle")?;
+            assert_eq!(danmaku_base_size(&ui)?, Some(size));
+        }
+        Ok(())
+    }
+
     #[test]
     fn portrait_danmaku_size_follows_the_fullscreen_video_width() -> Result<(), String> {
         let (_private, mut ui) = start_portrait_phone()?;
-        let base = |ui: &Headless| -> Result<_, String> {
-            let player = ui
-                .screen()
-                .native_component("id:native-player")?
-                .ok_or("video")?;
-            Ok(player.props.get("danmakuBaseSize").and_then(Value::as_f64))
-        };
-        assert_eq!(base(&ui)?, None);
+        assert_eq!(danmaku_base_size(&ui)?, None);
         emit_video_size(&mut ui, 1080, 2400)?;
         for (width, height, expected) in [
             (390., 844., Some(390. / 22.)),
@@ -2028,7 +2047,7 @@ mod tests {
         ] {
             ui.set_viewport(Size::new(px(width), px(height)))?;
             ui.wait(Duration::from_millis(350))?;
-            let actual = base(&ui)?;
+            let actual = danmaku_base_size(&ui)?;
             if let Some(size) = expected {
                 assert!((actual.ok_or("missing portrait size")? - size).abs() < 0.01);
             } else {

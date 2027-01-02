@@ -1691,7 +1691,7 @@ impl Player {
                     .overlay(self.layers.data)
                     .subjects(self.layers.subjects.key)
                     .danmaku_base_size(move || {
-                        if self.portrait_fullscreen() && height.get() > width.get() {
+                        if ctx.get().is_phone() && height.get() > width.get() {
                             json!((width.get() / 22.).clamp(16., 20.))
                         } else {
                             Value::Null
