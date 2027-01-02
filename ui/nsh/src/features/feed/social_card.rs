@@ -202,7 +202,7 @@ impl Browser {
                             activate,
                             move |id, video| {
                                 self.later
-                                    .button(self, Some(index), video)
+                                    .button(self, Some(index), video, false)
                                     .map(|button| button.test_id(&format!("social-later-{id}")))
                             },
                         ))

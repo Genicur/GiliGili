@@ -285,7 +285,7 @@ pub(super) fn skeleton_row(b: Browser) -> View {
     view()
         .flex_row()
         .gap(px(geo.spacing))
-        .pb(px(geo.spacing))
+        .pb(px(geo.row_spacing()))
         .children((0..geo.columns).map(|_| {
             view()
                 .w(px(geo.width))
@@ -299,11 +299,13 @@ pub(super) fn cards_row(b: Browser, start: usize, count: usize, preview: bool) -
         .w_full()
         .flex_row()
         .gap(px(geo.spacing))
-        .pb(px(geo.spacing))
+        .pb(px(geo.row_spacing()))
         .children((start..start + count).map(|idx| {
-            view()
-                .w(px(geo.width))
-                .child(b.video_card(move || idx, None, false, preview))
+            view().w(px(geo.width)).child(b.video_card(
+                move || idx,
+                super::card::Slot::SectionRow { start, count },
+                preview,
+            ))
         }))
 }
 

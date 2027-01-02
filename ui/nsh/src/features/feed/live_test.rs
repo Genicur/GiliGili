@@ -787,6 +787,9 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
     );
     ui.wait_for("id:video-card >> nth=0")?;
     assert!(ui.shows("关注直播间 101") && ui.shows("关注主播 1"));
+    let title = ui.screen().span_style("text:关注直播间 101")?;
+    assert_eq!(title.font_size, px(13.));
+    assert_eq!(title.font_weight, 500);
 
     ui.send_host_event("test.live", json!("append_page_2"))?;
     ui.scroll("id:videos", px(1600.))?;
@@ -1235,6 +1238,7 @@ fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), Stri
     let bounds =
         |ui: &Headless| buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds);
     let preview = bounds(&ui);
+    assert_eq!(preview[1].size, Size::new(px(44.), px(44.)));
     ui.drop_held()?;
     assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
     assert_eq!(preview, bounds(&ui));
@@ -1509,6 +1513,11 @@ fn phone_home_tab_tap_moves_indicator_in_sync_with_page() -> Result<(), String> 
     ui.wait_for("text:关注直播间 101")?;
     ui.press("id:home-tab-1")?;
     ui.wait_for("id:popular-entry-0")?;
+    let entry = ui
+        .screen()
+        .layout("id:popular-entry-0")?
+        .ok_or("missing popular entry")?;
+    assert_eq!(entry.bounds.origin.x, px(6.));
     let active = ui.screen().id("id:home-page")?;
     let tab_live = ui.screen().id("id:home-tab-live")?;
     let nodes = ui.screen().layout_nodes();

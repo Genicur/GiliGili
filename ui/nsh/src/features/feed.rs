@@ -759,9 +759,6 @@ fn browser(shell: Shell) -> Browser {
             previous,
         );
         previous_grid.replace(Some((kind, density, geometry.columns as u16)));
-        if ctx.is_phone() && route.get() == Browse::Home(Home::Recommended) {
-            geometry.feature_first(ctx, count.get());
-        }
         let history_rows = route.with(discovery::is_history)
             || (route.with(|r| library::uses_rows(ctx, r)) && history.list_mode.get());
         let follow_rows = !ctx.is_tv()
@@ -856,6 +853,11 @@ fn browser(shell: Shell) -> Browser {
                 geometry.columns.min(3)
             };
             geometry.estimated = social::directory_height(ctx);
+        } else if ctx.is_phone() {
+            route.with(|r| phone::video_grid(&mut geometry, r));
+            if route.get() == Browse::Home(Home::Recommended) {
+                geometry.feature_first(ctx, count.get());
+            }
         }
         geometry
     });
@@ -4604,7 +4606,7 @@ impl Browser {
                 } else if self.shell.family == UiFamily::LargeScreen && !posts && !tv_home.get() {
                     g.metrics.row_gap()
                 } else {
-                    g.spacing
+                    g.row_spacing()
                 },
             }
         };
@@ -4707,7 +4709,11 @@ impl Browser {
                 } else if phone_pgc {
                     pgc_home::line(self, at, pgc_lines, preview_offset.is_some())
                 } else if preview_offset.is_some() {
-                    self.video_card(move || geo.get().card_index(at.index()), None, false, true)
+                    self.video_card(
+                        move || geo.get().card_index(at.index()),
+                        card::Slot::Standalone,
+                        true,
+                    )
                 } else if posts {
                     self.social_row(at)
                 } else {
@@ -4742,7 +4748,7 @@ impl Browser {
             items.header(
                 when(
                     move || geo.get().featured && self.count.get() > 0,
-                    move || self.video_card(|| 0, None, false, preview_offset.is_some()),
+                    move || self.video_card(|| 0, card::Slot::Standalone, preview_offset.is_some()),
                 )
                 .otherwise(move || {
                     dynamic(move || {

@@ -19,6 +19,24 @@ pub(crate) struct Geometry {
 }
 
 impl Geometry {
+    pub(crate) fn fit_two_column_phone(&mut self) {
+        let width = 2. * (self.margin + self.width) + self.spacing;
+        let inset = crate::tokens::focus::POINTER_BORDER;
+        self.margin = 6. - inset;
+        self.spacing = 6. - 2. * inset;
+        self.width = (width - 2. * self.margin - self.spacing) / 2.;
+        self.metrics = TileMetrics::two_column_phone(self.width);
+        self.estimated = self.metrics.estimated;
+    }
+
+    pub(crate) fn row_spacing(self) -> f32 {
+        if self.metrics.two_column_phone {
+            self.metrics.row_gap()
+        } else {
+            self.spacing
+        }
+    }
+
     pub(crate) fn list_index(self, index: usize) -> usize {
         index.saturating_sub(usize::from(self.featured))
     }

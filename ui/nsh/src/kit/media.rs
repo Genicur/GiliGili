@@ -347,7 +347,10 @@ impl VideoCover {
                 }
             })
         });
-        let radius = TileMetrics::cover_radius(large);
+        let radius = move || match format {
+            Format::Grid(geo) => geo.get().grid_radius(large),
+            _ => TileMetrics::cover_radius(large),
+        };
         let placeholder = matches!(format, Format::Row) && ctx.get_untracked().is_tablet();
         let fallback = move || {
             view()
@@ -555,6 +558,7 @@ fn history_badges(video: &Video) -> View {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct TileMetrics {
+    pub(crate) two_column_phone: bool,
     pub width: f32,
     pub portrait: bool,
     pub title: f32,
@@ -568,6 +572,53 @@ pub struct TileMetrics {
 
 impl TileMetrics {
     pub const INSET: f32 = 5.;
+
+    pub(crate) fn two_column_phone(width: f32) -> Self {
+        let inset = Self::inset(false);
+        let inner_width = width - 2. * inset;
+        let title_line = 18.;
+        let metadata_height = 24.;
+        Self {
+            two_column_phone: true,
+            width,
+            portrait: false,
+            title: TypeScale::HANDHELD.label,
+            title_line,
+            inner_width,
+            metadata: 10.,
+            metadata_height,
+            scale: 1.,
+            estimated: inner_width / Self::aspect_ratio(false)
+                + 2. * title_line
+                + metadata_height
+                + 2. * inset
+                + tokens::space::XS,
+        }
+    }
+
+    fn title_gap(self) -> f32 {
+        if self.two_column_phone {
+            tokens::space::XS
+        } else {
+            design::TITLE_GAP * self.scale
+        }
+    }
+
+    fn title_weight(self) -> u16 {
+        if self.two_column_phone {
+            FontWeight::MEDIUM.0
+        } else {
+            design::CARD_WEIGHT
+        }
+    }
+
+    fn grid_radius(self, large: bool) -> f32 {
+        if self.two_column_phone {
+            tokens::radius::MD
+        } else {
+            Self::cover_radius(large)
+        }
+    }
 
     pub(crate) fn cover_size(self) -> (u16, bool) {
         let terminal = crate::terminal();
@@ -615,7 +666,7 @@ impl TileMetrics {
             .p(px(Self::inset(large)))
             .h(px(self.estimated))
             .child(
-                VideoCard::cover(view(), Self::cover_radius(large))
+                VideoCard::cover(view(), self.grid_radius(large))
                     .aspect_ratio(move || Self::aspect_ratio(self.portrait))
                     .when(crate::terminal(), |v| {
                         v.child(
@@ -651,20 +702,32 @@ impl TileMetrics {
             22. * self.scale
         }
     }
+    fn display_title(self, title: &str) -> std::borrow::Cow<'_, str> {
+        if self.two_column_phone && title.contains('\u{a0}') {
+            title.replace('\u{a0}', " ").into()
+        } else {
+            title.into()
+        }
+    }
+
     pub fn fits_title(self, title: &str) -> bool {
         !title.contains('\n')
             && measure_text(
                 &format!(
                     "{} {}px sans-serif",
-                    design::CARD_WEIGHT,
+                    self.title_weight(),
                     self.title * font_scale()
                 ),
-                title,
+                &self.display_title(title),
             )
             .0 <= self.inner_width - 2.
     }
     pub fn row_gap(self) -> f32 {
-        design::ROW_GAP * self.scale - 2. * Self::INSET
+        if self.two_column_phone {
+            tokens::space::SM - 2. * Self::inset(false)
+        } else {
+            design::ROW_GAP * self.scale - 2. * Self::INSET
+        }
     }
 
     fn inset(large: bool) -> f32 {
@@ -722,6 +785,7 @@ impl TileMetrics {
             + 2. * inset
             + design::TITLE_GAP * scale;
         Self {
+            two_column_phone: false,
             width,
             portrait,
             title,

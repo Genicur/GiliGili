@@ -29,33 +29,31 @@ pub fn tile_title(
 }
 
 pub fn tile_caption(
-    title: impl IntoReactive<SharedString>,
+    title: impl IntoReactive<SharedString> + Copy + 'static,
     metrics: impl Fn() -> TitleMetrics + Copy + 'static,
-    weight: FontWeight,
-    color: impl IntoReactive<AdaptiveColor>,
+    weight: impl Fn() -> FontWeight + 'static,
+    color: impl IntoReactive<AdaptiveColor> + Copy + 'static,
     metadata: impl IntoElement,
 ) -> View {
     view()
         .w_full()
-        .child(tile_title(text(title), metrics, weight, color))
+        .child(dynamic(move || {
+            tile_title(text(title), metrics, weight(), color)
+        }))
         .child(metadata)
 }
 
 pub fn tile_owner(
     owner: impl IntoReactive<SharedString>,
-    scale: impl Fn() -> f32 + 'static,
-    portrait: bool,
+    size: impl Fn() -> f32 + 'static,
+    weight: FontWeight,
     color: impl IntoReactive<AdaptiveColor>,
 ) -> Text {
     text(owner)
         .number_of_lines(1)
-        .font_weight(if portrait {
-            FontWeight::NORMAL
-        } else {
-            FontWeight::MEDIUM
-        })
+        .font_weight(weight)
         .text_color(color)
-        .text_size(move || px(12. * scale()))
+        .text_size(move || px(size()))
 }
 
 pub fn tile_metadata(

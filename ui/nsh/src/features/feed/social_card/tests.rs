@@ -170,6 +170,7 @@ fn Fixture() -> impl IntoElement {
                                 Some(
                                     ui_nsh_widgets::VideoCard::watch_later_button(
                                         ui_model::design::WATCH_LATER_BG_ALPHA,
+                                        false,
                                         move || saved.get(),
                                         || false,
                                         move || {

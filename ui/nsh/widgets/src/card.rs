@@ -11,6 +11,7 @@ pub struct VideoCard;
 impl VideoCard {
     pub fn watch_later_button(
         background_alpha: f32,
+        compact: bool,
         saved: impl Fn() -> bool + Copy + 'static,
         busy: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
@@ -26,7 +27,7 @@ impl VideoCard {
             .absolute()
             .top_0()
             .right_0()
-            .size(px(44.))
+            .size(px(tokens::MIN_TOUCH_TARGET))
             .items_center()
             .justify_center()
             .role(AccessibilityRole::Button)
@@ -62,19 +63,24 @@ impl VideoCard {
                 button.child(text(move || if saved() { "✓" } else { "◷" }).text_color(tokens::INK))
             };
         }
+        let (plate, glyph_size, alpha) = if compact {
+            (24., 13.5, background_alpha * 0.8)
+        } else {
+            (26., 15., background_alpha)
+        };
         button.child(
             view()
-                .size(px(26.))
+                .size(px(plate))
                 .rounded(px(radius::SM))
                 .items_center()
                 .justify_center()
-                .bg(rgb(player::SCRIM).opacity(background_alpha))
+                .bg(rgb(player::SCRIM).opacity(alpha))
                 .pointer_events(PointerEvents::None)
                 .group_hover(|v| v.bg(rgb(player::SCRIM).opacity(0.6)))
                 .group_active(|v| v.bg(rgb(player::SCRIM).opacity(0.78)))
                 .map(crate::focus::feedback)
                 .opacity(move || if busy() { 0.45_f32 } else { 1. })
-                .child(pop_icon(saved, 15., move |size| {
+                .child(pop_icon(saved, glyph_size, move |size| {
                     let glyph = if saved() { DONE } else { WATCH_LATER };
                     icon_bold(glyph, size, || rgb(player::COVER_ICON))
                 })),
@@ -123,17 +129,19 @@ impl VideoCard {
             .map(move |card| crate::controls::with_card_menu(card, options))
     }
 
-    pub fn cover(art: impl IntoElement, radius: f32) -> View {
+    pub fn cover(art: impl IntoElement, radius: impl IntoReactive<f32>) -> View {
+        let radius = radius.into_reactive();
+        let outline = radius.clone();
         view()
             .aspect_ratio(16. / 9.)
             .overflow_hidden()
-            .rounded(px(radius))
+            .rounded(move || px(radius.get()))
             .child(art)
             .child(
                 view()
                     .absolute()
                     .inset_0()
-                    .rounded(px(radius))
+                    .rounded(move || px(outline.get()))
                     .border(tokens::hairline_width)
                     .border_color(tokens::cover_outline)
                     .pointer_events(PointerEvents::None),

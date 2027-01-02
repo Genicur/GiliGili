@@ -230,6 +230,7 @@ impl Later {
         b: Browser,
         active_index: Option<usize>,
         video: &VideoId,
+        compact: bool,
     ) -> Option<View> {
         if !b.shell.caps.secure_storage {
             return None;
@@ -246,21 +247,17 @@ impl Later {
                     .with(|keys| keys.contains_key(&(epoch, id.clone())))
                 || b.is_watch_later_removing_bvid_tracked(epoch, &id)
         };
-        let Some(index) = active_index else {
-            return Some(ui_nsh_widgets::VideoCard::watch_later_button(
-                ui_model::design::WATCH_LATER_BG_ALPHA,
-                saved,
-                busy,
-                || {},
-            ));
-        };
+        if active_index.is_some() {
+            effect(move || self.load(b));
+        }
         let video = video.clone();
-        effect(move || self.load(b));
         Some(ui_nsh_widgets::VideoCard::watch_later_button(
             ui_model::design::WATCH_LATER_BG_ALPHA,
+            compact,
             saved,
             busy,
             move || {
+                let Some(index) = active_index else { return };
                 b.shell.note_touch_input();
                 b.focus.set(Focus::Card(index));
                 self.toggle(b, video.clone(), key.get());

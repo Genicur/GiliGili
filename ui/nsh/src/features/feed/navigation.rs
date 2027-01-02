@@ -1179,11 +1179,13 @@ mod tests {
             .child(
                 b.detail.card_layer(
                     shell.ui_ctx,
-                    view().child(b.video_card(|| 0, None, false, false)).child(
-                        view()
-                            .test_id("no-cover")
-                            .child(b.video_card(|| 1, None, false, false)),
-                    ),
+                    view()
+                        .child(b.video_card(|| 0, card::Slot::Standalone, false))
+                        .child(view().test_id("no-cover").child(b.video_card(
+                            || 1,
+                            card::Slot::Standalone,
+                            false,
+                        ))),
                 ),
             )
             .child(dynamic(move || {
