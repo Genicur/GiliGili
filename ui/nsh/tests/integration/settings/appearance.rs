@@ -71,12 +71,17 @@ fn changing_appearance_recolors_the_open_page_and_existing_navigation() -> Resul
     ui.press("id:settings-accent")?;
     ui.press("id:setting-choice >> nth=3")?;
     ui.wait_for("id:settings-accent >> text:樱粉")?;
+    ui.press("id:settings-accent")?;
+    ui.press("id:setting-choice >> nth=4")?;
+    ui.wait_for("id:settings-accent >> text:少女粉")?;
     let saved = mobile_client::load_preferences()
         .map_err(|_| "appearance")?
         .appearance;
     assert_eq!(saved.mode, AppearanceMode::Light);
     assert_eq!(saved.light, LightTheme::Mint);
-    assert_eq!(saved.accent, AccentChoice::Rose);
+    assert_eq!(saved.accent, AccentChoice::Pink);
+    assert_eq!(saved.palette(None, false).accent.fill, 0xff6699);
+    assert_eq!(saved.palette(None, true).accent.fill, 0xd34e7e);
     ui.set_viewport(Size {
         width: px(390.),
         height: px(900.),

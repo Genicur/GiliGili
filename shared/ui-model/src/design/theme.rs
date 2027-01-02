@@ -411,16 +411,18 @@ pub enum AccentChoice {
     Blue,
     Jade,
     Rose,
+    Pink,
     Violet,
     Amber,
 }
 
 impl AccentChoice {
-    pub const ALL: [(Self, &'static str); 6] = [
+    pub const ALL: [(Self, &'static str); 7] = [
         (Self::Theme, "跟随主题"),
         (Self::Blue, "天蓝"),
         (Self::Jade, "青绿"),
         (Self::Rose, "樱粉"),
+        (Self::Pink, "少女粉"),
         (Self::Violet, "紫罗兰"),
         (Self::Amber, "琥珀"),
     ];
@@ -435,6 +437,13 @@ impl AccentChoice {
                     0xff9dba
                 } else {
                     0xa02959
+                }
+            }
+            Self::Pink => {
+                if dark {
+                    0xd34e7e
+                } else {
+                    0xff6699
                 }
             }
             Self::Violet => {
@@ -486,7 +495,13 @@ impl Palette {
             },
             accent: colors,
             accent_ink: colors.fill,
-            on_accent: if dark { 0x0c1b29 } else { 0xffffff },
+            on_accent: if accent == AccentChoice::Pink {
+                0x10060c
+            } else if dark {
+                0x0c1b29
+            } else {
+                0xffffff
+            },
             player_accent: accent.colors(true, night.palette().0, night.palette().1).fill,
             divider: if dark { 0xffffff } else { 0x0 },
         }
