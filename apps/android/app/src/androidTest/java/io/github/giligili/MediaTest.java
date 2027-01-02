@@ -20,8 +20,6 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.extractor.ChunkIndex;
 import java.io.File;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
@@ -42,10 +40,7 @@ final class MediaTest {
         File fixtures = Files.createTempDirectory(root.toPath(), "media-test-").toFile();
         try {
             for (String name : List.of("segment1.mp4", "segment2.mp4", "video.mp4", "audio.m4a")) {
-                try (InputStream input = runner.getContext().getAssets().open("media/" + name);
-                     OutputStream output = Files.newOutputStream(new File(fixtures, name).toPath())) {
-                    input.transferTo(output);
-                }
+                DeviceTest.copyAsset(runner, name, fixtures.toPath().resolve(name));
             }
             paths(context, fixtures);
             segments(runner, context, fixtures);

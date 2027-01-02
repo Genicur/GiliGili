@@ -51,7 +51,7 @@ fi
 
 abi=$1
 out_dir=$2
-api=${ANDROID_API:-31}
+api=${ANDROID_API:-$(sed -n 's/^androidMinSdk=//p' "$root/apps/android/gradle.properties")}
 jobs=${CMAKE_BUILD_PARALLEL_LEVEL:-${CARGO_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN || nproc)}}
 
 case "$abi" in

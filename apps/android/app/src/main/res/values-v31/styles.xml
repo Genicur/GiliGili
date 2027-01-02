@@ -1,0 +1,7 @@
+<resources>
+    <style name="GiliGiliTheme" parent="GiliGiliBaseTheme">
+        <item name="android:windowSplashScreenBackground">#202429</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">always</item>
+    </style>
+</resources>

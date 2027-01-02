@@ -41,7 +41,7 @@ final class ClipboardLinks {
                 ClipData data = manager.getPrimaryClip();
                 if (data != null && data.getItemCount() == 1) {
                     CharSequence text = data.getItemAt(0).getText();
-                    if (text != null && !text.isEmpty() && text.length() <= 4096) {
+                    if (text != null && text.length() > 0 && text.length() <= 4096) {
                         lastStamp = info.getTimestamp();
                         if (manual) app.openText(text.toString(), "");
                         else app.send("giligili.clipboardSuggestion", text.toString());

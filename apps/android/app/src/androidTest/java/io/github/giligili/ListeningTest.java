@@ -41,10 +41,7 @@ final class ListeningTest {
         Files.createDirectories(root);
         var file = Files.createTempFile(root, "listen-", ".m4a");
         try {
-            try (var input = runner.getContext().getAssets().open("media/audio.m4a");
-                 var output = Files.newOutputStream(file)) {
-                input.transferTo(output);
-            }
+            DeviceTest.copyAsset(runner, "audio.m4a", file);
             String uri = Uri.fromFile(file.toFile()).toString();
             runner.runOnMainSync(() -> {
                 video = new VideoSurface(activity, (name, data) -> {

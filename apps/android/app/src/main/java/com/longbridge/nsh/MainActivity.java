@@ -222,10 +222,18 @@ public final class MainActivity extends Activity {
         launch.put("device_kind", tv ? "android_tv" : "handheld");
         int smallestWidth = config.smallestScreenWidthDp;
         if (!tv && (isInMultiWindowMode() || isInPictureInPictureMode() || smallestWidth <= 0)) {
-            android.graphics.Rect display = getWindowManager().getMaximumWindowMetrics().getBounds();
+            int shortEdge;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Rect bounds = getWindowManager().getMaximumWindowMetrics().getBounds();
+                shortEdge = Math.min(bounds.width(), bounds.height());
+            } else {
+                android.graphics.Point size = new android.graphics.Point();
+                getWindowManager().getDefaultDisplay().getRealSize(size);
+                shortEdge = Math.min(size.x, size.y);
+            }
             float density = getResources().getDisplayMetrics().density;
-            if (density > 0 && !display.isEmpty()) {
-                smallestWidth = Math.round(Math.min(display.width(), display.height()) / density);
+            if (density > 0 && shortEdge > 0) {
+                smallestWidth = Math.round(shortEdge / density);
             }
         }
         if (smallestWidth > 0) {
@@ -518,10 +526,17 @@ public final class MainActivity extends Activity {
     }
 
     private void applyFullscreenBars() {
+        boolean hide = shouldHideSystemBars(fullscreen, isInMultiWindowMode(), isInPictureInPictureMode());
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            int mask = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+            LegacySystemBars.setFlags(getWindow().getDecorView(), hide ? mask : 0, mask);
+            return;
+        }
         WindowInsetsController bars = getWindow().getInsetsController();
         if (bars == null) return;
         bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-        if (shouldHideSystemBars(fullscreen, isInMultiWindowMode(), isInPictureInPictureMode())) {
+        if (hide) {
             bars.hide(WindowInsets.Type.systemBars());
         } else {
             bars.show(WindowInsets.Type.systemBars());

@@ -130,7 +130,13 @@ public final class ImageTestQueue {
 
     private static void cancelledDecode(Instrumentation runner, byte[] png, boolean tracing) throws Exception {
         Gate pixels = new Gate();
-        Images images = loader(runner, source -> Arrays.copyOf(png, 512 << 10));
+        int count = 24;
+        CountDownLatch reads = new CountDownLatch(count);
+        Images images = loader(runner, source -> {
+            byte[] bytes = Arrays.copyOf(png, 512 << 10);
+            reads.countDown();
+            return bytes;
+        });
         AtomicInteger fills = new AtomicInteger();
         runner.runOnMainSync(() -> images.pixels = new Images.Pixels() {
             @Override public boolean size(long handle, String source, int[] size) { size[0] = 16; size[1] = 16; return true; }
@@ -143,22 +149,22 @@ public final class ImageTestQueue {
         });
         ArrayList<Ticket> blockers = new ArrayList<>(), old = new ArrayList<>();
         for (int i = 0; i < 8; i++) blockers.add(new Ticket(images, uri(), true, new CountDownLatch(1)));
-        CountDownLatch headers = new CountDownLatch(24);
-        for (int i = 0; i < 24; i++) old.add(new Ticket(images, uri(), false, new CountDownLatch(1)));
+        for (int i = 0; i < count; i++) old.add(new Ticket(images, uri(), false, new CountDownLatch(1)));
         Ticket latest = new Ticket(images, uri(), false, new CountDownLatch(1));
         try (Samples samples = new Samples("decode_cancel_latest")) {
             runner.runOnMainSync(() -> {
                 for (Ticket blocker : blockers) blocker.start();
-                for (Ticket ticket : old) {
-                    ticket.start();
-                    images.info(ticket.uri, (width, height, error) -> {
-                        if (width != 320 || height != 180 || error != null) ticket.failed = true;
-                        headers.countDown();
-                    });
-                }
+                for (Ticket ticket : old) ticket.start();
             });
             await(pixels.entered);
-            await(headers);
+            await(reads);
+            if (ImageTestProbe.bounded()) {
+                long deadline = SystemClock.elapsedRealtime() + 3000;
+                while (ImageTestProbe.snapshot().getLong("decode_queued") < count) {
+                    require(SystemClock.elapsedRealtime() < deadline);
+                    Thread.sleep(10);
+                }
+            }
             for (Ticket ticket : old) require(!ticket.failed);
             samples.values.putInt("queued_content_requests", old.size());
             samples.sample();

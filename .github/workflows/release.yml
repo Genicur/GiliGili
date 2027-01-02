@@ -333,7 +333,7 @@ jobs:
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: outputs/mobile/build/libmpv
-          key: android-libmpv-${{ steps.android-mpv.outputs.ndk }}-${{ env.ANDROID_ABI }}-${{ hashFiles('scripts/mobile/build-libmpv', 'scripts/libmpv-sources', 'scripts/desktop/fetch-source') }}
+          key: android-libmpv-${{ steps.android-mpv.outputs.ndk }}-${{ env.ANDROID_ABI }}-${{ hashFiles('apps/android/gradle.properties', 'scripts/mobile/build-libmpv', 'scripts/libmpv-sources', 'scripts/desktop/fetch-source') }}
 
       - name: Install Android libmpv host build tools
         if: steps.android-libmpv.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
