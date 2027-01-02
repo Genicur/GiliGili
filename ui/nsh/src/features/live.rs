@@ -3261,14 +3261,12 @@ impl Room {
                     Some(LiveVertical::Level(drag)) => {
                         self.levels.finish_drag(drag, self.video);
                     }
-                    Some(LiveVertical::Fullscreen(swipe)) => {
-                        if self.can_stage_touch() {
-                            swipe.finish(point, self.shell, self.full.get_untracked(), |yes| {
-                                self.set_full(yes)
-                            });
-                        }
+                    Some(LiveVertical::Fullscreen(swipe)) if self.can_stage_touch() => {
+                        swipe.finish(point, self.shell, self.full.get_untracked(), |yes| {
+                            self.set_full(yes)
+                        });
                     }
-                    None => {}
+                    Some(LiveVertical::Fullscreen(_)) | None => {}
                 }
             }
         } else {

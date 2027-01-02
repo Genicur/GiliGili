@@ -817,17 +817,14 @@ impl Player {
                     Some(Vertical::Level(level)) => level.finish(self),
                     Some(Vertical::Caption(_)) => self.finish_caption_drag(),
                     Some(Vertical::Details(_)) => self.finish_details(false),
-                    Some(Vertical::Fullscreen(swipe)) => {
-                        if self.can_stage_touch() && !self.selecting() {
-                            swipe.finish(
-                                point,
-                                self.shell,
-                                self.is_fullscreen_untracked(),
-                                |yes| self.set_full(yes),
-                            );
-                        }
+                    Some(Vertical::Fullscreen(swipe))
+                        if self.can_stage_touch() && !self.selecting() =>
+                    {
+                        swipe.finish(point, self.shell, self.is_fullscreen_untracked(), |yes| {
+                            self.set_full(yes)
+                        });
                     }
-                    None => {}
+                    Some(Vertical::Fullscreen(_)) | None => {}
                 }
             }
             self.end_sample();
