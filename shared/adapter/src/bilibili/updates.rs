@@ -208,19 +208,12 @@ impl Asset {
     }
 }
 
-enum ManifestFetch {
-    Found(Release),
-    NotFound,
-    Unavailable,
-}
-
 fn fetch_manifest(
     requests: &UpdateRequests,
     platform: UpdatePlatform,
     channel: UpdateChannel,
     package: Option<PackageKind>,
-) -> ManifestFetch {
-    let mut saw_not_found = false;
+) -> Option<Release> {
     for origin in [MIRROR_ORIGIN, ORANGE_ORIGIN] {
         let Ok(url) =
             Url::parse(&format!("{origin}/updates/{}/{}.json", platform.as_str(), channel.as_str()))
@@ -238,67 +231,53 @@ fn fetch_manifest(
             continue;
         };
         if response.status() == StatusCode::NOT_FOUND {
-            saw_not_found = true;
             continue;
         }
         let Ok(manifest) = response.read_json_limited::<UpdateManifest>(RELEASE_LIMIT) else {
             continue;
         };
         if let Ok(release) = manifest.into_release(platform, channel, package) {
-            return ManifestFetch::Found(release);
+            return Some(release);
         }
     }
-    if saw_not_found {
-        ManifestFetch::NotFound
-    } else {
-        ManifestFetch::Unavailable
-    }
+    None
 }
 
-fn fetch_github_releases(
-    requests: &UpdateRequests,
+fn resolve_releases(
     platform: UpdatePlatform,
     channel: UpdateChannel,
     package: Option<PackageKind>,
+    manifest: impl Fn(UpdateChannel) -> Option<Release>,
+    latest: impl FnOnce() -> Result<Option<ReleaseResponse>, String>,
+    recent: impl FnOnce() -> Result<Vec<ReleaseResponse>, String>,
 ) -> Result<Vec<Release>, String> {
-    let fetch = |suffix: &str| {
-        let url = Url::parse(&format!("https://api.github.com/repos/{REPOSITORY}/releases{suffix}"))
-            .map_err(|_| "发布源地址无效。".to_string())?;
-        requests
-            .get(url)
-            .map(|request| request.header("Accept", "application/vnd.github+json"))
+    let mut stable = manifest(UpdateChannel::Stable);
+    let preview = match channel {
+        UpdateChannel::Stable => None,
+        UpdateChannel::Preview => manifest(channel).filter(|release| release.package.is_some()),
     };
+    let need_preview = channel == UpdateChannel::Preview && preview.is_none();
     let mut releases = Vec::new();
-    let mut has_stable = false;
-    let mut latest = fetch("/latest")?.call_allow_not_found().map_err(|e| e.to_string())?;
-    if latest.status() != StatusCode::NOT_FOUND {
-        let release: ReleaseResponse =
-            latest.read_json_limited(RELEASE_LIMIT).map_err(|e| e.to_string())?;
+    if stable.is_none()
+        && let Some(release) = latest()?
+    {
         if release.channel() != Some(UpdateChannel::Stable) {
             return Err("发布源返回了无效的正式版本。".into());
         }
         if release.matches_platform(platform, package) {
-            has_stable = true;
-            releases.push(release.into_release(package)?);
+            stable = Some(release.into_release(package)?);
         }
     }
-    if !has_stable || channel == UpdateChannel::Preview {
-        let recent: Vec<ReleaseResponse> = fetch("?per_page=20")?
-            .call()
-            .map_err(|e| e.to_string())?
-            .read_json_limited(RELEASE_LIMIT)
-            .map_err(|e| e.to_string())?;
-        for release in recent {
+    if stable.is_none() || need_preview {
+        for release in recent()? {
             match release.channel() {
                 Some(UpdateChannel::Stable)
-                    if !has_stable && release.matches_platform(platform, package) =>
+                    if stable.is_none() && release.matches_platform(platform, package) =>
                 {
-                    has_stable = true;
-                    releases.push(release.into_release(package)?);
+                    stable = Some(release.into_release(package)?);
                 }
                 Some(UpdateChannel::Preview)
-                    if channel == UpdateChannel::Preview
-                        && release.matches_platform(platform, package) =>
+                    if need_preview && release.matches_platform(platform, package) =>
                 {
                     releases.push(release.into_release(package)?);
                 }
@@ -306,6 +285,8 @@ fn fetch_github_releases(
             }
         }
     }
+    releases.extend(preview);
+    releases.extend(stable);
     Ok(releases)
 }
 
@@ -335,22 +316,37 @@ impl Updates for Api {
         package: Option<PackageKind>,
     ) -> Result<Vec<Release>, String> {
         let requests = self.transport.update_requests()?;
-        let mut manifests = Vec::new();
-        if let ManifestFetch::Found(release) =
-            fetch_manifest(&requests, platform, UpdateChannel::Stable, package)
-        {
-            manifests.push(release);
-        }
-        if channel == UpdateChannel::Preview
-            && let ManifestFetch::Found(release) =
-                fetch_manifest(&requests, platform, UpdateChannel::Preview, package)
-        {
-            manifests.push(release);
-        }
-        if !manifests.is_empty() {
-            return Ok(manifests);
-        }
-        fetch_github_releases(&requests, platform, channel, package)
+        let fetch = |suffix: &str| {
+            let url = Url::parse(&format!("https://api.github.com/repos/{REPOSITORY}/releases{suffix}"))
+                .map_err(|_| "发布源地址无效。".to_string())?;
+            requests
+                .get(url)
+                .map(|request| request.header("Accept", "application/vnd.github+json"))
+        };
+        resolve_releases(
+            platform,
+            channel,
+            package,
+            |channel| fetch_manifest(&requests, platform, channel, package),
+            || {
+                let mut response =
+                    fetch("/latest")?.call_allow_not_found().map_err(|e| e.to_string())?;
+                if response.status() == StatusCode::NOT_FOUND {
+                    return Ok(None);
+                }
+                response
+                    .read_json_limited(RELEASE_LIMIT)
+                    .map(Some)
+                    .map_err(|e| e.to_string())
+            },
+            || {
+                fetch("?per_page=20")?
+                    .call()
+                    .map_err(|e| e.to_string())?
+                    .read_json_limited(RELEASE_LIMIT)
+                    .map_err(|e| e.to_string())
+            },
+        )
     }
 
     fn download_update(
@@ -943,6 +939,51 @@ mod tests {
         };
         assert!(check(PackageKind::WindowsX64.manifest_key()).unwrap().package.is_none());
         assert!(check(portable.manifest_key()).is_err());
+    }
+
+    #[test]
+    fn stable_manifest_does_not_mask_a_github_preview() {
+        let kind = PackageKind::DmgArm64;
+        let tag = "v0.2.1-preview.1";
+        let stable = |channel| {
+            (channel == UpdateChannel::Stable).then(|| Release {
+                version: Version::new(0, 2, 0),
+                build: Some(11),
+                notes_url: Url::parse(&format!("https://github.com/{REPOSITORY}/releases/tag/v0.2.0"))
+                    .unwrap(),
+                package: None,
+            })
+        };
+        let check = |channel, recent| {
+            resolve_releases(
+                UpdatePlatform::Desktop,
+                channel,
+                Some(kind),
+                stable,
+                || Err("unexpected latest request".into()),
+                || recent,
+            )
+        };
+        let preview = ReleaseResponse {
+            tag_name: tag.into(),
+            draft: false,
+            prerelease: true,
+            assets: vec![Asset {
+                name: kind.asset_name().into(),
+                state: "uploaded".into(),
+                size: 3,
+                digest: Some(format!("sha256:{:x}", Sha256::digest(b"dmg"))),
+                browser_download_url: component_url(tag, kind.asset_name()),
+            }],
+        };
+        let releases = check(UpdateChannel::Preview, Ok(vec![preview])).unwrap();
+        assert_eq!(releases.len(), 2);
+        assert!(releases.iter().any(|r| r.build == Some(11)));
+        let preview = releases.into_iter().find(|r| r.package.is_some()).unwrap();
+        assert_eq!(format!("v{}", preview.version), tag);
+        assert!(check(UpdateChannel::Preview, Err("offline".into())).is_err());
+        assert_eq!(check(UpdateChannel::Preview, Ok(vec![])).unwrap().len(), 1);
+        assert_eq!(check(UpdateChannel::Stable, Err("offline".into())).unwrap().len(), 1);
     }
 
     #[test]

@@ -172,6 +172,7 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-24.04
+    environment: cloudflare-r2
     permissions:
       contents: write
     env:
@@ -206,6 +207,7 @@ jobs:
         shell: bash
         run: |
           files=()
+          published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           IFS=',' read -ra list <<< "$PLATFORMS"
           for platform in "${list[@]}"; do
             case "$platform" in
@@ -228,7 +230,14 @@ jobs:
                 files+=(packages/giligili-tvos-arm64.app.zip)
                 ;;
             esac
-            files+=("packages/giligili-build-$platform.json")
+            metadata="packages/giligili-build-$platform.json"
+            files+=("$metadata")
+            build=$(jq -er --arg tag "$TAG" --arg platform "$platform" '
+              select(.platform == $platform and ("v" + .version) == $tag) | .build' "$metadata")
+            scripts/ci manifest --platform "$platform" --channel preview \
+              --version "${TAG#v}" --tag "$TAG" --build "$build" \
+              --repo "$GITHUB_REPOSITORY" --published-at "$published_at" \
+              --assets-dir packages --output "$RUNNER_TEMP/manifests/$platform/preview.json"
           done
           notes=$(scripts/ci release-notes \
             --tag "$TAG" \
@@ -240,16 +249,32 @@ jobs:
             --preview-commit "$GITHUB_SHA")
           bash .github/publish-release "$TAG" "$GITHUB_SHA" "$STABLE" "$notes" "${files[@]}"
 
-      - name: Keep the latest preview for each platform
+      - name: Verify the latest preview for each platform
         shell: bash
         run: |
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
           tags=$(scripts/ci preview-tags <<< "$releases")
           jq -e --arg tag "$TAG" --arg platforms "$PLATFORMS" '
             . as $tags | all($platforms | split(",")[]; $tags[.] == $tag)' <<< "$tags" >/dev/null
-          older=$(scripts/ci stale-previews --current-tag "$TAG" <<< "$releases")
+          scripts/ci stale-previews --current-tag "$TAG" <<< "$releases" > "$RUNNER_TEMP/stale-previews"
+
+      - name: Publish preview manifests on R2
+        shell: bash
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          aws s3 cp "$RUNNER_TEMP/manifests/" "s3://${R2_BUCKET:?}/updates/" \
+            --endpoint-url "${R2_ENDPOINT:?}" --region auto --recursive \
+            --content-type application/json --cache-control no-cache --no-progress
+
+      - name: Remove superseded previews
+        shell: bash
+        run: |
           while read -r tag; do
             if [[ -n "$tag" ]]; then
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
             fi
-          done <<< "$older"
+          done < "$RUNNER_TEMP/stale-previews"
