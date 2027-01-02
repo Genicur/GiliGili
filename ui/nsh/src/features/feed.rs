@@ -143,7 +143,7 @@ enum Focus {
     Directory(usize),
     NewFolder,
     Section(usize),
-    Author(usize),
+    Author(following::Entry),
     Topics,
     Related(bool),
     Anime(anime::Entry),
@@ -3702,12 +3702,11 @@ impl Browser {
         };
         let timeline = self.shell.family == UiFamily::Phone && social::timeline(&route);
         let timeline_tab = social::phone_index(&route).filter(|_| timeline);
-        let authors =
-            if social::timeline(&route) && !self.load.with_untracked(FeedLoad::needs_sign_in) {
-                self.following.last(ctx.experience)
-            } else {
-                None
-            };
+        let authors = social::timeline(&route)
+            && !self.load.with_untracked(FeedLoad::needs_sign_in)
+            && self
+                .following
+                .visible(self.shell.family == UiFamily::LargeScreen);
         let guest = (timeline || (crate::terminal() && social::timeline(&route)))
             && self.load.with_untracked(FeedLoad::needs_sign_in);
         let phone_rank = self.shell.family == UiFamily::Phone && route.tab() == Some(Home::Ranking);
@@ -3845,8 +3844,8 @@ impl Browser {
                 if let Some((_, last)) = section {
                     chrome.extend((0..=last).map(Focus::Section));
                 }
-                if let Some(last) = authors {
-                    chrome.extend((0..=last).map(Focus::Author));
+                if authors {
+                    chrome.extend(self.following.entries(self).into_iter().map(Focus::Author));
                 }
                 if guest && !self.shell.tv {
                     chrome.push(Focus::Topics);
@@ -3992,13 +3991,16 @@ impl Browser {
             (Focus::Topics, "left" | "down") => restore(),
             (Focus::Topics, "up") => Focus::Filter(filter.map_or(0, |(i, _)| i)),
             (Focus::Card(_), "right") if guest && !self.shell.tv => Focus::Topics,
-            (Focus::Author(i), "ok") => return self.following.open(self, i),
-            (Focus::Author(i), "left") => Focus::Author(i.saturating_sub(1)),
-            (Focus::Author(i), "right") => Focus::Author((i + 1).min(authors.unwrap_or_default())),
+            (Focus::Author(entry), "ok") => return self.following.open(self, entry),
+            (Focus::Author(entry), "left" | "right") => {
+                self.following.step(self, entry, key == "right")
+            }
             (Focus::Author(_), "up") => filter.map_or(Focus::Tool(top), |(i, _)| Focus::Filter(i)),
             (Focus::Author(_), "down") => restore(),
-            (Focus::Card(0), "up") if authors.is_some() => Focus::Author(0),
-            (Focus::Tool(_) | Focus::Filter(_), "down") if authors.is_some() => Focus::Author(0),
+            (Focus::Card(0), "up") if authors => Focus::Author(following::Entry::All),
+            (Focus::Tool(_) | Focus::Filter(_), "down") if authors => {
+                Focus::Author(following::Entry::All)
+            }
             (Focus::Card(i), "ok") if crate::terminal() => return self.show(i),
             (Focus::Card(i), "ok") => return self.confirm.down(self, i),
             (Focus::Card(i), "toggle") => return self.show(i),

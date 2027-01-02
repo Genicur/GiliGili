@@ -1,9 +1,11 @@
+use std::num::NonZeroU64;
+
 use app_core::{
     accounts::Purpose,
     dynamics::{FollowedAuthor, Source},
 };
 use gpui_kit::{
-    Context, Div, ElementId,
+    App, Context, Div, ElementId, Window,
     base::h_virtual_list,
     size,
     assets::IconName,
@@ -21,6 +23,7 @@ use ui_kit::ui;
 use super::super::{Body, DynamicsEvent, DynamicsView, feed::Feed};
 
 const AVATAR_SIZE: f32 = 22.;
+const LIVE_WIDTH: f32 = 50.;
 
 impl DynamicsView {
     pub(super) fn followed_rail(&self, feed: &Feed, cx: &Context<Self>) -> Div {
@@ -38,7 +41,7 @@ impl DynamicsView {
                         .take(18)
                         .map(|c| if c.is_ascii() { 7. } else { 14. })
                         .sum::<f32>();
-                    let badge = if author.room.is_some() { 48. } else { 0. };
+                    let badge = if author.room.is_some() { LIVE_WIDTH } else { 0. };
                     size(px((54. + units.min(120.) + badge) * self.scale), px(30. * self.scale))
                 })
                 .collect::<Vec<_>>();
@@ -53,29 +56,13 @@ impl DynamicsView {
                 range
                     .filter_map(|index| {
                         let author = feed.followed.rows.get(index)?;
-                        let person = &author.person;
-                        let id = person.id;
-                        let room = author.room;
-                        let label = if room.is_some() {
-                            format!("{}，直播中，进入直播间", person.name)
-                        } else if author.has_update {
-                            format!("{}，有新动态", person.name)
-                        } else {
-                            person.name.clone()
-                        };
-                        let chip = view
-                            .followed_chip(format!("dynamic-up-{id}"), source == Source::Followed(id))
-                            .accessibility_label(label.clone())
-                            .tooltip(label)
-                            .child(view.followed_identity(author))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if let Some(room) = room {
-                                    cx.emit(DynamicsEvent::Live(room));
-                                } else {
-                                    view.choose_followed_author(Some(id), cx);
-                                }
-                            }));
-                        Some(div().w_full().min_w_0().pr_1().child(chip.max_w_full()))
+                        Some(author_chip(
+                            view.palette,
+                            author,
+                            source == Source::Followed(author.person.id),
+                            cx.listener(|view, id, _, cx| view.choose_followed_author(Some(*id), cx)),
+                            cx.listener(|_, room, _, cx| cx.emit(DynamicsEvent::Live(*room))),
+                        ))
                     })
                     .collect()
             })
@@ -85,9 +72,13 @@ impl DynamicsView {
 
         followed_row()
             .child(
-                self.followed_chip("dynamic-all-followed", feed.active.listing.source == Source::All)
-                    .label("全部")
-                    .on_click(cx.listener(|view, _, _, cx| view.choose_followed_author(None, cx))),
+                followed_chip(
+                    self.palette,
+                    "dynamic-all-followed",
+                    feed.active.listing.source == Source::All,
+                )
+                .label("全部")
+                .on_click(cx.listener(|view, _, _, cx| view.choose_followed_author(None, cx))),
             )
             .child(ui::browse::with_horizontal_wheel(
                 div()
@@ -169,72 +160,112 @@ impl DynamicsView {
                 },
             )
     }
+}
 
-    fn followed_chip(&self, id: impl Into<ElementId>, selected: bool) -> Button {
-        Button::new(id)
-            .ghost()
-            .small()
-            .h(ui::rem(30.))
-            .px_2()
-            .rounded(px(15. * self.scale))
-            .cursor_pointer()
-            .selected(selected)
-            .toggled(selected)
-            .bg(self.palette.subtle_fill().opacity(0.55))
-            .when(selected, |button| {
-                button
-                    .bg(self.palette.selection_fill())
-                    .text_color(rgb(self.palette.selection_ink()))
-            })
-    }
-
-    fn followed_identity(&self, author: &FollowedAuthor) -> Div {
-        let person = &author.person;
-        let avatar = div()
-            .relative()
-            .size(ui::rem(AVATAR_SIZE))
-            .flex_none()
-            .child(if person.avatar.is_some() {
-                ui::avatar(person.avatar.as_ref())
-            } else {
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(self.palette.surface_fill())
-                    .text_color(rgb(self.palette.muted))
-                    .child(Icon::new(IconName::User).size(ui::rem(14.)))
-            })
-            .when(author.room.is_none() && author.has_update, |avatar| {
-                avatar.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .size(ui::rem(6.))
-                        .rounded_full()
-                        .bg(rgb(self.palette.primary_fill())),
-                )
-            });
-        div()
-            .flex()
-            .items_center()
-            .min_w_0()
-            .gap_1p5()
-            .child(avatar)
-            .child(
-                div()
-                    .min_w_0()
-                    .max_w(ui::rem(120.))
-                    .truncate()
-                    .child(person.name.clone()),
+fn author_chip(
+    palette: ui::Palette,
+    author: &FollowedAuthor,
+    selected: bool,
+    select: impl Fn(&NonZeroU64, &mut Window, &mut App) + 'static,
+    open: impl Fn(&NonZeroU64, &mut Window, &mut App) + 'static,
+) -> Div {
+    let id = author.person.id;
+    let name = &author.person.name;
+    let label = if author.has_update {
+        format!("查看 {name} 的动态（有更新）")
+    } else {
+        format!("查看 {name} 的动态")
+    };
+    let chip = followed_chip(palette, format!("dynamic-up-{id}"), selected)
+        .accessibility_label(label.clone())
+        .tooltip(label)
+        .min_w_0()
+        .flex_1()
+        .when(author.room.is_some(), |button| button.rounded_r(px(0.)).pr_1())
+        .child(followed_identity(palette, author))
+        .on_click(move |_, window, cx| select(&id, window, cx));
+    div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .pr_1()
+        .child(chip)
+        .when_some(author.room, |row, room| {
+            let label = format!("进入 {name} 的直播间");
+            row.child(
+                rail_button(palette, format!("dynamic-live-{id}"))
+                    .flex_none()
+                    .w(ui::rem(LIVE_WIDTH))
+                    .pl_0()
+                    .pr_1p5()
+                    .rounded_l(px(0.))
+                    .accessibility_label(label.clone())
+                    .tooltip(label)
+                    .child(ui::badge(palette, "直播中", Some(palette.danger), false))
+                    .on_click(move |_, window, cx| open(&room, window, cx)),
             )
-            .when(author.room.is_some(), |row| {
-                row.child(ui::badge(self.palette, "直播中", Some(self.palette.danger), false))
-            })
-    }
+        })
+}
+
+fn rail_button(palette: ui::Palette, id: impl Into<ElementId>) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .h(ui::rem(30.))
+        .px_2()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(palette.subtle_fill().opacity(0.55))
+}
+
+fn followed_chip(palette: ui::Palette, id: impl Into<ElementId>, selected: bool) -> Button {
+    rail_button(palette, id)
+        .selected(selected)
+        .toggled(selected)
+        .when(selected, |button| {
+            button
+                .bg(palette.selection_fill())
+                .text_color(rgb(palette.selection_ink()))
+        })
+}
+
+fn followed_identity(palette: ui::Palette, author: &FollowedAuthor) -> Div {
+    let person = &author.person;
+    let avatar = div()
+        .relative()
+        .size(ui::rem(AVATAR_SIZE))
+        .flex_none()
+        .child(if person.avatar.is_some() {
+            ui::avatar(person.avatar.as_ref())
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .bg(palette.surface_fill())
+                .text_color(rgb(palette.muted))
+                .child(Icon::new(IconName::User).size(ui::rem(14.)))
+        })
+        .when(author.has_update, |avatar| {
+            avatar.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .size(ui::rem(6.))
+                    .rounded_full()
+                    .bg(rgb(palette.primary_fill())),
+            )
+        });
+    div().flex().items_center().min_w_0().gap_1p5().child(avatar).child(
+        div()
+            .min_w_0()
+            .max_w(ui::rem(120.))
+            .truncate()
+            .child(person.name.clone()),
+    )
 }
 
 fn followed_row() -> Div {
@@ -247,4 +278,60 @@ fn chevron_button(id: &'static str, label: &'static str) -> Button {
         .small()
         .label(label)
         .child(Icon::new(IconName::ChevronRight).size(ui::rem(12.)))
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use app_core::dynamics::Person;
+    use gpui_kit::{TestAppContext, TestDispatcher, point};
+
+    #[test]
+    fn live_author_filters_posts_and_only_the_badge_opens_the_room() {
+        #[derive(Default)]
+        struct Panel {
+            selections: Vec<NonZeroU64>,
+            rooms: Vec<NonZeroU64>,
+        }
+
+        impl Render for Panel {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                window.set_rem_size(ui::BASE_REM_SIZE);
+                let author = FollowedAuthor {
+                    person: Person {
+                        id: NonZeroU64::MIN,
+                        name: "一个很长很长很长很长很长的昵称".into(),
+                        avatar: None,
+                    },
+                    has_update: true,
+                    room: NonZeroU64::new(42),
+                };
+                div().w(px(180.)).child(author_chip(
+                    ui::Palette::LIGHT,
+                    &author,
+                    !self.selections.is_empty(),
+                    cx.listener(|panel, id, _, cx| {
+                        panel.selections.push(*id);
+                        cx.notify();
+                    }),
+                    cx.listener(|panel, room, _, _| panel.rooms.push(*room)),
+                ))
+            }
+        }
+
+        let mut app = TestAppContext::build(TestDispatcher::new(0), None);
+        app.update(gpui_kit::init);
+        let (panel, cx) = app.add_window_view(|_, _| Panel::default());
+        cx.run_until_parked();
+        for x in [20., 80.] {
+            cx.simulate_click(point(px(x), px(15.)), Default::default());
+            cx.run_until_parked();
+        }
+        assert!(cx.update(|_, cx| panel.read(cx).rooms.is_empty()));
+        cx.simulate_click(point(px(150.), px(15.)), Default::default());
+        cx.update(|_, cx| {
+            assert_eq!(panel.read(cx).selections, [NonZeroU64::MIN; 2]);
+            assert_eq!(panel.read(cx).rooms, [NonZeroU64::new(42).unwrap()]);
+        });
+    }
 }

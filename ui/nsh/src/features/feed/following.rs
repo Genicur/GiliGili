@@ -2,6 +2,7 @@ use super::*;
 use crate::kit::controls::{ButtonVariant, button};
 use nsh_client::social::{self, Link, Query, Stream};
 use ui_nsh_widgets::relations::Author as FollowedAuthor;
+pub(super) use ui_nsh_widgets::relations::FollowingAction as Entry;
 
 #[derive(Clone, Copy)]
 pub(super) struct Following {
@@ -47,25 +48,22 @@ impl Following {
                 has_update: a.has_update,
             })
             .collect();
-        if let Focus::Author(index) = b.focus.get_untracked()
-            && index > 0
-            && let Some(previous) = self.authors.get_untracked()
-        {
-            let next = if let Some(author) = previous.get(index - 1) {
-                authors
-                    .iter()
-                    .position(|a| a.id == author.id)
-                    .map_or(0, |i| i + 1)
-            } else if b.shell.tv || index == previous.len() + 1 && self.has_more.get_untracked() {
-                if b.shell.tv || strip.has_more {
-                    authors.len() + 1
-                } else {
-                    0
+        if let Focus::Author(entry) = b.focus.get_untracked() {
+            let large = b.shell.family == UiFamily::LargeScreen;
+            let next = match entry {
+                Entry::Posts(uid) | Entry::Live(uid) => {
+                    match authors.iter().find(|a| a.id == uid) {
+                        None => Entry::All,
+                        Some(author) if large && author.room.is_some() => entry,
+                        Some(author) => author.primary_action(large),
+                    }
                 }
-            } else {
-                authors.len() + 1 + usize::from(strip.has_more)
+                Entry::More if !b.shell.tv && !strip.has_more => Entry::All,
+                _ => entry,
             };
-            b.focus.set(Focus::Author(next));
+            if next != entry {
+                b.focus.set(Focus::Author(next));
+            }
         }
         self.has_more.set(strip.has_more);
         self.authors.set(Some(Rc::new(authors)));
@@ -168,79 +166,85 @@ impl Following {
             .with(|a| a.as_ref().is_some_and(|a| a.is_empty()))
     }
 
-    pub(super) fn last(self, experience: crate::policy::Experience) -> Option<usize> {
-        let has_more = self.has_more.get_untracked();
-        self.authors.with(|a| {
-            a.as_ref().and_then(|a| match experience {
-                crate::policy::Experience::Tablet => Some(a.len() + if has_more { 2 } else { 1 }),
-                crate::policy::Experience::Tv => Some(a.len() + 1),
-                crate::policy::Experience::Phone => (!a.is_empty()).then_some(a.len()),
-            })
+    pub(super) fn visible(self, large: bool) -> bool {
+        self.authors.with_untracked(|a| {
+            a.as_ref()
+                .is_some_and(|authors| large || !authors.is_empty())
         })
     }
 
-    pub(super) fn open(self, b: Browser, index: usize) {
+    pub(super) fn entries(self, b: Browser) -> Vec<Entry> {
+        let Some(authors) = self.authors.get_untracked() else {
+            return Vec::new();
+        };
+        let large = b.shell.family == UiFamily::LargeScreen;
+        let mut entries = vec![Entry::All];
+        for author in authors.iter() {
+            entries.push(author.primary_action(large));
+            if large && author.room.is_some() {
+                entries.push(Entry::Live(author.id));
+            }
+        }
+        if large {
+            if b.shell.tv || self.has_more.get_untracked() {
+                entries.push(Entry::More);
+            }
+            if !b.shell.tv {
+                entries.push(Entry::Mine);
+            }
+        }
+        entries
+    }
+
+    pub(super) fn step(self, b: Browser, current: Entry, right: bool) -> Focus {
+        let entries = self.entries(b);
+        let Some(i) = entries.iter().position(|&action| action == current) else {
+            return Focus::Author(Entry::All);
+        };
+        let next = if right {
+            (i + 1).min(entries.len() - 1)
+        } else {
+            i.saturating_sub(1)
+        };
+        Focus::Author(entries[next])
+    }
+
+    pub(super) fn open(self, b: Browser, entry: Entry) {
         let Some(authors) = self.authors.get_untracked() else {
             return;
         };
-        if let Some(room) = index
-            .checked_sub(1)
-            .and_then(|i| authors.get(i))
-            .and_then(|a| a.room)
-        {
-            b.open(Target::Live(room));
-            return;
-        }
-        if b.shell.tv {
-            match index {
-                0 => b.go(super::social::tv_start()),
-                i if i == authors.len() + 1 => b.go(Browse::Social(Stream::Authors.into())),
-                i => {
-                    if let Some(author) = authors.get(i - 1) {
-                        b.go(Browse::Social(Query::followed_videos(
-                            author.id,
-                            author.name.clone(),
-                        )));
-                    }
-                }
-            }
-            return;
-        }
-        if b.shell.family == crate::policy::UiFamily::LargeScreen {
-            let has_more = self.has_more.get_untracked();
-            let mine_index = if has_more {
-                authors.len() + 2
-            } else {
-                authors.len() + 1
-            };
-            match index {
-                0 => b.go(super::social::start(true, social::Filter::All)),
-                i if has_more && i == authors.len() + 1 => {
-                    b.go(Browse::Social(Stream::Authors.into()))
-                }
-                i if i == mine_index => self.own_space(b, nsh_client::creator::Shelf::Posts),
-                i => {
-                    if let Some(author) = authors.get(i - 1) {
-                        b.go(Browse::Social(
-                            Link::Following(author.id).query(author.name.clone()),
-                        ));
-                    }
-                }
-            }
-            return;
-        }
-        if index == 0 {
-            if b.route.with_untracked(super::social::phone_index).is_none() {
+        let phone = b.shell.family == crate::policy::UiFamily::Phone;
+        let author = match entry {
+            Entry::All if b.shell.tv => return b.go(super::social::tv_start()),
+            Entry::All if phone && b.route.with_untracked(super::social::phone_index).is_none() => {
                 b.back();
-            } else {
-                b.go(super::social::start(true, social::Filter::All));
+                return;
             }
-            return;
-        }
-        let index = index - 1;
-        let Some(author) = authors.get(index) else {
-            return;
+            Entry::All => return b.go(super::social::start(true, social::Filter::All)),
+            Entry::More => return b.go(Browse::Social(Stream::Authors.into())),
+            Entry::Mine => return self.own_space(b, nsh_client::creator::Shelf::Posts),
+            Entry::Live(uid) => {
+                if let Some(room) = authors.iter().find(|a| a.id == uid).and_then(|a| a.room) {
+                    b.focus.set(Focus::Author(entry));
+                    b.open(Target::Live(room));
+                }
+                return;
+            }
+            Entry::Posts(uid) => {
+                let Some(author) = authors.iter().find(|a| a.id == uid) else {
+                    return;
+                };
+                author
+            }
         };
+        if !phone {
+            let query = if b.shell.tv {
+                Query::followed_videos(author.id, author.name.clone())
+            } else {
+                Link::Following(author.id).query(author.name.clone())
+            };
+            return b.go(Browse::Social(query));
+        }
         if b.route.with_untracked(
             |r| matches!(r, Browse::Social(q) if q.stream==Stream::Following(author.id)),
         ) {
