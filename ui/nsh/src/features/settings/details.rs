@@ -572,8 +572,8 @@ impl Editor {
                 Setting::SponsorMinimum => prefs.sponsor.minimum().to_string(),
                 Setting::SponsorUserId => prefs.sponsor.user_id().to_owned(),
                 Setting::CardWidth(list) => prefs.card_width(list).to_string(),
-                Setting::WebAddress => self.backup.address.get_untracked(),
-                Setting::WebUser => self.backup.user.get_untracked(),
+                Setting::WebAddress => self.backup.server.with_untracked(|s| s.address.clone()),
+                Setting::WebUser => self.backup.server.with_untracked(|s| s.username.clone()),
                 Setting::CdnVideo => self.cdn.draft(),
                 Setting::Proxy => match &prefs.network.proxy {
                     app_core::network::ProxyMode::Manual(url) => url.to_string(),
@@ -616,21 +616,14 @@ impl Editor {
         if setting == Setting::Message(messages::Item::Add) {
             return self.add_word(value);
         }
-        let client = self.shell.client.get();
-        let mut prefs = self.shell.preferences.get_untracked();
         if matches!(
             setting,
             Setting::WebAddress | Setting::WebUser | Setting::WebPassword
         ) {
-            match self.backup.input(setting, value) {
-                Ok(()) => {
-                    self.message.set(String::new());
-                    self.close_text();
-                }
-                Err(error) => self.text.error.set(error.into()),
-            }
-            return;
+            return self.edit_webdav(setting, value);
         }
+        let client = self.shell.client.get();
+        let mut prefs = self.shell.preferences.get_untracked();
         if matches!(
             setting,
             Setting::SponsorServer | Setting::SponsorMinimum | Setting::SponsorUserId

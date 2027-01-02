@@ -1,7 +1,5 @@
 #![cfg_attr(not(test), deny(clippy::indexing_slicing))]
 
-pub use danmaku_core::{advanced, batch::plan, subjects};
-
 #[cfg(any(test, target_os = "android", target_os = "ios", target_os = "tvos"))]
 pub mod picture;
 
@@ -57,7 +55,7 @@ pub extern "system" fn Java_io_github_giligili_VideoOverlay_layoutBatch(
     }
     let mut copy = vec![0.; len];
     let ok = env.get_double_array_region(&data, 0, &mut copy).is_ok()
-        && plan(&mut copy)
+        && danmaku_core::batch::plan(&mut copy)
         && env.set_double_array_region(&data, 0, &copy).is_ok();
     if !ok && env.exception_check().unwrap_or(false) {
         let _ = env.exception_clear();
@@ -96,5 +94,5 @@ pub unsafe extern "C" fn giligili_plan_comments(values: *mut f64, count: usize) 
         return 0;
     }
     // SAFETY: provided by Swift's withUnsafeMutableBufferPointer scope.
-    plan(unsafe { std::slice::from_raw_parts_mut(values, count) }) as i32
+    danmaku_core::batch::plan(unsafe { std::slice::from_raw_parts_mut(values, count) }) as i32
 }

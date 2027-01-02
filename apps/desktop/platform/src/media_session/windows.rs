@@ -4,7 +4,7 @@ use std::{
 };
 
 use async_channel::Receiver;
-use gpui_kit::{App, Task, Window};
+use gpui_kit::{App, AsyncApp, Task, Window};
 use media_core::playback::SEEK_SECONDS;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::{
@@ -15,7 +15,7 @@ use windows::{
         SystemMediaTransportControlsButtonPressedEventArgs,
         SystemMediaTransportControlsTimelineProperties,
     },
-    Storage::Streams::RandomAccessStreamReference,
+    Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference},
     Win32::{Foundation::HWND, System::WinRT::ISystemMediaTransportControlsInterop},
     core::{HSTRING, Ref, Result, factory},
 };
@@ -31,16 +31,16 @@ pub(super) fn start(source: impl Source, changes: Receiver<()>, window: &Window,
             RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as _)),
             _ => None,
         });
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         if let Some(hwnd) = hwnd
-            && let Err(error) = run(source, changes, hwnd).await
+            && let Err(error) = run(source, changes, hwnd, cx).await
         {
             eprintln!("无法使用 Windows 系统媒体控件：{error}");
         }
     })
 }
 
-async fn run(source: impl Source, changes: Receiver<()>, hwnd: HWND) -> Result<()> {
+async fn run(source: impl Source, changes: Receiver<()>, hwnd: HWND, cx: &AsyncApp) -> Result<()> {
     let mut session = None;
     loop {
         if let Some(snapshot) = source.snapshot() {
@@ -48,7 +48,7 @@ async fn run(source: impl Source, changes: Receiver<()>, hwnd: HWND) -> Result<(
                 Some(session) => session,
                 slot @ None => slot.insert(Session::new(hwnd, source.clone())?),
             };
-            session.publish(snapshot)?;
+            session.publish(snapshot, &source, cx)?;
         } else {
             session = None;
         }
@@ -64,6 +64,7 @@ struct Session<S> {
     button: Option<i64>,
     position: Option<i64>,
     previous: Option<Snapshot>,
+    artwork: Option<Task<()>>,
 }
 
 struct Commands<S> {
@@ -89,6 +90,7 @@ impl<S: Source> Session<S> {
             button: None,
             position: None,
             previous: None,
+            artwork: None,
         };
         let commands = session.commands.clone();
         session.button = Some(session.controls.ButtonPressed(&TypedEventHandler::new(
@@ -125,14 +127,14 @@ impl<S: Source> Session<S> {
         Ok(session)
     }
 
-    fn publish(&mut self, next: Snapshot) -> Result<()> {
+    fn publish(&mut self, next: Snapshot, source: &S, cx: &AsyncApp) -> Result<()> {
         let previous = self.previous.as_ref();
         let new_track = previous.is_none_or(|snapshot| snapshot.id != next.id);
         if new_track && let Ok(mut commands) = self.commands.lock() {
             commands.track = None;
         }
         if new_track || previous.is_some_and(|snapshot| snapshot.metadata != next.metadata) {
-            self.publish_metadata(&next.metadata)?;
+            self.artwork = self.publish_metadata(&next.metadata, source, cx)?;
         }
 
         let buttons = |snapshot: &Snapshot| {
@@ -193,7 +195,12 @@ impl<S: Source> Session<S> {
         Ok(())
     }
 
-    fn publish_metadata(&self, metadata: &Metadata) -> Result<()> {
+    fn publish_metadata(
+        &self,
+        metadata: &Metadata,
+        source: &S,
+        cx: &AsyncApp,
+    ) -> Result<Option<Task<()>>> {
         let updater = self.controls.DisplayUpdater()?;
         updater.ClearAll()?;
         updater.SetType(MediaPlaybackType::Music)?;
@@ -203,6 +210,22 @@ impl<S: Source> Session<S> {
             properties.SetArtist(&HSTRING::from(artist.as_ref()))?;
         }
         if let Some(cover) = &metadata.cover_url {
+            if crate::package::portable_root().is_some() {
+                updater.Update()?;
+                let source = source.clone();
+                let cover = cover.clone();
+                let fetch = cx.background_executor().spawn(async move { source.artwork(&cover) });
+                return Ok(Some(cx.spawn(async move |_| {
+                    if let Some(bytes) = fetch.await
+                        && let Err(error) = thumbnail(&bytes)
+                            .await
+                            .and_then(|stream| updater.SetThumbnail(&stream))
+                            .and_then(|_| updater.Update())
+                    {
+                        eprintln!("无法设置 Windows 系统媒体封面：{}", error.code());
+                    }
+                })));
+            }
             let thumbnail = Uri::CreateUri(&HSTRING::from(cover.as_ref()))
                 .and_then(|uri| RandomAccessStreamReference::CreateFromUri(&uri))
                 .and_then(|stream| updater.SetThumbnail(&stream));
@@ -210,7 +233,8 @@ impl<S: Source> Session<S> {
                 eprintln!("无法设置 Windows 系统媒体封面：{}", error.code());
             }
         }
-        updater.Update()
+        updater.Update()?;
+        Ok(None)
     }
 
     fn publish_timeline(&self, snapshot: &Snapshot) -> Result<()> {
@@ -246,6 +270,16 @@ impl<S> Drop for Session<S> {
             let _ = updater.Update();
         }
     }
+}
+
+async fn thumbnail(bytes: &[u8]) -> Result<RandomAccessStreamReference> {
+    let stream = InMemoryRandomAccessStream::new()?;
+    let writer = DataWriter::CreateDataWriter(&stream)?;
+    writer.WriteBytes(bytes)?;
+    writer.StoreAsync()?.await?;
+    writer.DetachStream()?;
+    stream.Seek(0)?;
+    RandomAccessStreamReference::CreateFromStream(&stream)
 }
 
 fn time(duration: Duration) -> TimeSpan {

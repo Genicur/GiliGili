@@ -70,6 +70,70 @@ pub(super) fn large_geometry(
     geo.width = (grid.inner - (geo.columns - 1) as f32 * geo.spacing) / geo.columns as f32;
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Updates {
+    pub count: Signal<u64>,
+    seen: Signal<Option<social::TimelineHead>>,
+}
+
+impl Updates {
+    pub fn new(shell: Shell, chrome: Memo<Rc<Chrome>>) -> Self {
+        let updates = Self {
+            count: signal(0),
+            seen: signal(None),
+        };
+        if shell.family != UiFamily::Phone || !shell.caps.secure_storage {
+            return updates;
+        }
+        let enabled = computed(move || chrome.with(|nav| nav.primary.contains(&Primary::Social)));
+        let poll = Task::new();
+        effect(move || {
+            shell.identity_epoch.get();
+            updates.count.set(0);
+            updates.seen.set(None);
+        });
+        effect(move || {
+            let epoch = shell.identity_epoch.get();
+            poll.cancel();
+            if !enabled.get() || lifecycle() != Lifecycle::Active {
+                return;
+            }
+            let seen = updates.seen.get();
+            let client = shell.client.get();
+            poll.start(async move {
+                loop {
+                    let head = seen.clone();
+                    let result = client
+                        .read(Priority::Background, move |app| {
+                            social::TimelineHead::updates(app, head)
+                        })
+                        .await;
+                    if epoch != shell.identity_epoch.get_untracked()
+                        || seen != updates.seen.get_untracked()
+                    {
+                        return;
+                    }
+                    match result {
+                        Ok(Some(count)) => updates.count.set(count),
+                        Ok(None) => return,
+                        Err(error) => log::warn!("check dynamic updates: {}", error.diagnostic()),
+                    }
+                    timer(Duration::from_mins(2)).await;
+                }
+            });
+        });
+        updates
+    }
+
+    pub fn displayed(self, shell: Shell, head: social::TimelineHead) {
+        self.count.set(0);
+        self.seen.set(Some(head.clone()));
+        if let Err(error) = shell.client.get().save(move |app| head.remember(app)) {
+            log::warn!("save dynamic baseline: {}", error.diagnostic());
+        }
+    }
+}
+
 pub(super) const PHONE_FILTERS: [Filter; 5] = [
     Filter::All,
     Filter::Video,
@@ -77,6 +141,16 @@ pub(super) const PHONE_FILTERS: [Filter; 5] = [
     Filter::Forward,
     Filter::Series,
 ];
+
+pub(super) fn all_timeline(route: &Browse) -> bool {
+    matches!(
+        route,
+        Browse::Social(Query {
+            stream: Stream::Timeline(Filter::All),
+            ..
+        })
+    )
+}
 
 pub(super) fn timeline(route: &Browse) -> bool {
     matches!(
@@ -1037,19 +1111,33 @@ impl Browser {
         self.fetch(Load::Open);
     }
 
+    pub(super) fn refresh_timeline(self) {
+        self.restore.cancel();
+        self.grid_top();
+        if self.load.with_untracked(|load| {
+            !load.needs_sign_in() && (!load.is_loading() || load.is_loading_more())
+        }) {
+            self.fetch(Load::Refresh);
+        }
+    }
+
     pub(super) fn social_page(self) {
         if self.shell.tv {
             self.go(tv_start());
             return;
         }
         if self.shell.family == crate::policy::UiFamily::Phone {
-            if self
-                .route
-                .with_untracked(|r| timeline(r) || (!self.shell.caps.secure_storage && topics(r)))
-            {
+            if self.route.with_untracked(timeline) {
+                return self.refresh_timeline();
+            }
+            if !self.shell.caps.secure_storage && self.route.with_untracked(topics) {
                 return;
             }
-            let last = self.tabs.with(|tabs| tabs.social.unwrap_or(Filter::All));
+            let last = if self.updates.count.get_untracked() > 0 {
+                Filter::All
+            } else {
+                self.tabs.with(|tabs| tabs.social.unwrap_or(Filter::All))
+            };
             self.go(start(self.shell.caps.secure_storage, last));
         } else {
             let filter = if self.shell.policy_untracked().is_tablet() {

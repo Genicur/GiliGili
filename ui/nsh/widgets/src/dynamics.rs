@@ -7,6 +7,10 @@ use crate::{
 };
 use nsh_core::{element::ImageSrc, prelude::*};
 
+#[rustfmt::skip]
+#[path = "../../../../shared/ui-model/src/dynamics/preview.rs"]
+mod preview;
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Tool<A> {
     pub label: String,
@@ -136,28 +140,6 @@ pub fn category_bar(
         .max_w(px(max_width * count + 12.))
 }
 
-pub fn category_tab(
-    ctx: Memo<impl ControlContext>,
-    index: usize,
-    title: String,
-    selected: bool,
-    focused: impl Fn() -> bool + Copy + 'static,
-    press: impl Fn() + 'static,
-) -> View {
-    crate::controls::pill_button(ctx, None, title, focused, move || selected, press)
-        .role(AccessibilityRole::Tab)
-        .test_id(&format!("social-tab-{index}"))
-        .flex_1()
-        .min_w_0()
-        .px(px(0.))
-        .max_w(move || {
-            px(if ctx.get().controls().layout == ControlLayout::Tv {
-                140.
-            } else {
-                120.
-            })
-        })
-}
 pub fn category(index: usize, label: impl Into<SharedString>) -> crate::tabs::TabItem {
     crate::tabs::TabItem::new(label).with_test_id(format!("social-tab-{index}"))
 }
@@ -170,7 +152,9 @@ pub struct Photo<A> {
 }
 
 const ATTACHMENT_WIDTH: f32 = 120.;
-const PREVIEW_GAP: f32 = 14.;
+const QUOTE_INSETS: f32 = 26.;
+const QUOTE_HEADER: f32 = 30.;
+const QUOTE_EXPAND_HEIGHT: f32 = 24.;
 const VIDEO_ASPECT: f32 = 16. / 9.;
 const VIDEO_SLOT_INSET: f32 = 18.;
 
@@ -250,7 +234,7 @@ impl PhotoPlan {
         }
         let pairs_media = layout.grid && has_text && available >= 480.;
         if quoted && layout.grid {
-            let width = available.min(96.);
+            let width = available.min(preview::QUOTE_PHOTO_MIN);
             return Some(Self {
                 width,
                 cell_width: width,
@@ -307,7 +291,7 @@ impl PhotoPlan {
             if beside {
                 (available * 0.44).min(320.).min(180. * ratio)
             } else {
-                available.min(252. * ratio)
+                available.min(preview::PHOTO_HEIGHT * ratio)
             }
         } else if quoted {
             available.min(220.).min(180. * ratio)
@@ -330,6 +314,100 @@ impl PhotoPlan {
             explicit_size: true,
         })
     }
+
+    fn pair(
+        self,
+        text: View,
+        gallery: View,
+        layout: Layout,
+        quote: Option<Quote>,
+        repost: bool,
+        grow: bool,
+    ) -> View {
+        let quote_height = quote.and_then(|q| q.photo_height);
+        let mut text_col = text.flex_1().min_w_0();
+        let gallery = if let Some(height) = quote_height {
+            view()
+                .w(move || px(preview::quote_photo_side(layout.width, height.get())))
+                .flex_none()
+                .child(gallery)
+        } else if repost {
+            let short = signal(false);
+            text_col = text_col.on_layout(move |b: &Bounds<Points>| {
+                short.set(b.size.height.0 <= 2. * preview::LINE_HEIGHT + 0.5);
+            });
+            let small = self.width * (preview::REPOST_PHOTO_HEIGHT / self.cell_height).min(1.);
+            view()
+                .w(move || px(if short.get() { small } else { self.width }))
+                .flex_none()
+                .child(gallery)
+        } else {
+            gallery
+        };
+        let mut row = view()
+            .w_full()
+            .min_w_0()
+            .flex_row()
+            .items_start()
+            .gap(px(preview::PHOTO_GAP));
+        if let Some(height) = quote_height {
+            row = row
+                .flex_auto()
+                .min_h(px(self.cell_height))
+                .on_layout(move |b: &Bounds<Points>| height.set(b.size.height.0));
+        }
+        if quote.is_some() {
+            row = row.child(gallery).child(text_col);
+        } else {
+            row = row.child(text_col).child(gallery);
+        }
+        view()
+            .w_full()
+            .min_w_0()
+            .when(quote_height.is_some(), |v| v.flex_auto())
+            .when(grow, |v| v.flex_1())
+            .gap(px(8.))
+            .child(row)
+    }
+}
+
+fn captioned_photo(text: View, photo: View, plan: PhotoPlan) -> View {
+    let stacked = signal(false);
+    let width = signal(plan.width);
+    let ratio = plan.width / plan.cell_height;
+    let text = text
+        .style_when(move || !stacked.get(), |v| v.flex_1())
+        .on_layout(move |bounds: &Bounds<Points>| {
+            stacked.set(bounds.size.height.0 <= 2. * preview::LINE_HEIGHT + 0.5);
+        });
+    let slot = view()
+        .relative()
+        .min_h(px(plan.cell_height))
+        .style_when(move || !stacked.get(), |v| v.w(px(plan.width)).flex_none())
+        .style_when(move || stacked.get(), |v| v.flex_1())
+        .on_layout(move |bounds: &Bounds<Points>| {
+            let height = bounds.size.height.0.min(preview::PHOTO_HEIGHT);
+            width.set(bounds.size.width.0.min(height * ratio));
+        })
+        .child(
+            view()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(move || px(width.get()))
+                .child(photo),
+        );
+    view()
+        .w_full()
+        .min_w_0()
+        .flex_1()
+        .gap(px(8.))
+        .style_when(
+            move || !stacked.get(),
+            |v| v.flex_row().items_start().gap(px(preview::PHOTO_GAP)),
+        )
+        .child(text)
+        .child(slot)
 }
 
 fn photos<A: Clone + 'static>(
@@ -441,7 +519,6 @@ impl<A: Clone + 'static> Media<A> {
         id: &str,
         layout: Layout,
         quoted: bool,
-        side_video: bool,
         fit_video: bool,
         send: impl Fn(A) + Copy + 'static,
         overlay: impl Fn(&str, &A) -> Option<View>,
@@ -455,8 +532,7 @@ impl<A: Clone + 'static> Media<A> {
             && !layout.grid
             && self.cover.is_some()
             && is_video;
-        let vertical_video = side_video || stacked_video;
-        let horizontal = !vertical_video
+        let horizontal = !stacked_video
             && (terminal
                 || layout.horizontal
                 || (layout.desktop && (!is_video || quoted || layout.grid))
@@ -565,18 +641,22 @@ impl<A: Clone + 'static> Media<A> {
                 }))
         } else {
             let linked_other = layout.desktop && self.action.is_some() && !is_video;
+            let align_to_cover =
+                layout.desktop && !terminal && horizontal && is_video && self.cover.is_some();
             view()
                 .min_w_0()
                 .flex_row()
-                .items_center()
+                .when(align_to_cover, |v| v.self_stretch().items_stretch())
+                .when(!align_to_cover, |v| v.items_center())
                 .gap(px(8.))
                 .when(horizontal, |v| v.flex_1())
-                .when(side_video || !horizontal, |v| v.px(px(4.)))
+                .when(!horizontal, |v| v.px(px(4.)))
                 .child(
                     view()
                         .flex_1()
                         .min_w_0()
                         .gap(px(4.))
+                        .when(align_to_cover, |v| v.justify_between())
                         .child({
                             let title = text(self.title.clone())
                                 .text_color(INK)
@@ -614,14 +694,12 @@ impl<A: Clone + 'static> Media<A> {
                                 } else {
                                     layout.font * 0.8
                                 }))
-                                .number_of_lines(if side_video { 1 } else { 2 })
+                                .number_of_lines(2)
                         })),
                 )
                 .child(linked_other.then(|| icon(CHEVRON_RIGHT, 14., || MUTED.rgba())))
         };
-        let gap = if side_video {
-            4.
-        } else if stacked_video {
+        let gap = if stacked_video {
             8.
         } else if layout.desktop && is_video {
             14.
@@ -632,13 +710,12 @@ impl<A: Clone + 'static> Media<A> {
         };
         let card = view()
             .test_id(&format!("social-media-{id}"))
-            .when(side_video, |v| v.w(px(base_cover_width)).flex_none())
-            .when(!side_video, |v| v.w_full())
+            .w_full()
             .when(stacked_video, |v| v.max_w(px(616.)))
             .when(layout.desktop && horizontal, |v| v.min_h(px(70.)))
             .gap(px(if layout.desktop { gap } else { space::SM }))
             .rounded(px(radius::SM))
-            .p(px(if side_video { 4. } else { space::SM }))
+            .p(px(space::SM))
             .bg(move || {
                 SURFACE
                     .rgba()
@@ -728,7 +805,24 @@ pub struct Card<A> {
     pub open: Option<A>,
     pub actions: Vec<Tool<A>>,
 }
+
+#[derive(Clone, Copy)]
+struct Quote {
+    expanded: Signal<bool>,
+    photo_height: Option<Signal<f32>>,
+}
+
 impl<A: Clone + 'static> Card<A> {
+    fn fits_quote_photo(&self) -> bool {
+        !self.pictures.is_empty()
+            && !self.runs.is_empty()
+            && self.media.is_empty()
+            && !self
+                .runs
+                .iter()
+                .any(|r| matches!(r, Run::Emote { large: true, .. }))
+    }
+
     pub fn render(&self, id: &str, layout: Layout, send: impl Fn(A) + Copy + 'static) -> View {
         self.render_with_overlay(id, layout, send, |_, _| None, None::<fn()>)
     }
@@ -741,7 +835,7 @@ impl<A: Clone + 'static> Card<A> {
         overlay: impl Fn(&str, &A) -> Option<View> + Copy,
         menu: Option<impl Fn() + Copy + 'static>,
     ) -> View {
-        self.render_inner(id, layout, false, send, overlay, menu, None)
+        self.render_inner(id, layout, None, send, overlay, menu, None)
     }
 
     pub fn render_with_extras(
@@ -753,7 +847,7 @@ impl<A: Clone + 'static> Card<A> {
         menu: Option<impl Fn() + Copy + 'static>,
         extras: Option<View>,
     ) -> View {
-        self.render_inner(id, layout, false, send, overlay, menu, extras)
+        self.render_inner(id, layout, None, send, overlay, menu, extras)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -761,12 +855,13 @@ impl<A: Clone + 'static> Card<A> {
         &self,
         id: &str,
         layout: Layout,
-        quoted: bool,
+        quote: Option<Quote>,
         send: impl Fn(A) + Copy + 'static,
         overlay: impl Fn(&str, &A) -> Option<View> + Copy,
         menu: Option<impl Fn() + Copy + 'static>,
         extras: Option<View>,
     ) -> View {
+        let quoted = quote.is_some();
         let font = layout.font;
         let mut body = view()
             .w_full()
@@ -777,78 +872,20 @@ impl<A: Clone + 'static> Card<A> {
                 v.on_press(move || send(a.clone()))
             });
         if quoted {
-            let avatar_size = if font > 17. { 22. } else { 18. };
-            let name_size = if font > 17. { 17. } else { 13. };
-            let meta_size = if font > 17. { 15. } else { 12. };
-            let author_part = if let Some((name, avatar, a)) = &self.author {
-                let a = a.clone();
-                view()
-                    .flex_1()
-                    .min_w_0()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(UserCard::avatar(avatar.clone(), avatar_size))
-                    .child(
-                        view()
-                            .test_id(&format!("social-author-{id}"))
-                            .min_w_0()
-                            .flex_shrink(1.)
-                            .role(AccessibilityRole::Button)
-                            .label(format!("查看{name}的空间"))
-                            .when_some(menu, with_card_menu)
-                            .on_press(move || send(a.clone()))
-                            .child(
-                                text(name.clone())
-                                    .text_size(px(name_size))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(INK)
-                                    .number_of_lines(1),
-                            ),
-                    )
-                    .child((!self.byline.is_empty()).then(|| {
-                        text(format!("· {}", self.byline))
-                            .text_size(px(meta_size))
-                            .text_color(MUTED)
-                            .number_of_lines(1)
-                            .flex_shrink(1.)
-                            .min_w_0()
-                    }))
-            } else {
-                view().flex_1().min_w_0().child(
-                    text(if self.byline.is_empty() {
-                        "原动态".into()
-                    } else {
-                        self.byline.clone()
-                    })
-                    .text_size(px(meta_size))
-                    .text_color(MUTED)
-                    .number_of_lines(1),
-                )
-            };
-            body = body.child(
-                view()
-                    .w_full()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(author_part)
-                    .child(
-                        view()
-                            .flex_none()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(2.))
-                            .child(
-                                text("原动态")
-                                    .text_size(px(meta_size))
-                                    .text_color(MUTED)
-                                    .number_of_lines(1),
-                            )
-                            .child(icon(CHEVRON_RIGHT, meta_size, || MUTED.rgba())),
-                    ),
-            );
+            body = body.child(repost_header(
+                font > 17.,
+                self.author.as_ref().map(|(name, avatar, a)| {
+                    let a = a.clone();
+                    RepostAuthor {
+                        name: name.clone(),
+                        avatar: avatar.clone(),
+                        test_id: format!("social-author-{id}"),
+                        press: Some(move || send(a.clone())),
+                        menu,
+                    }
+                }),
+                (!self.byline.is_empty()).then(|| self.byline.clone()),
+            ));
         } else if let Some((name, avatar, a)) = &self.author {
             let a = a.clone();
             let size = if layout.desktop || font <= 17. {
@@ -973,42 +1010,19 @@ impl<A: Clone + 'static> Card<A> {
             grid: layout.grid || (terminal && !quoted),
             ..layout
         };
+        let desktop_grid = layout.grid && layout.desktop && !terminal;
+        let grow = layout.grid && !quoted && self.original.is_none();
         let photo_plan = PhotoPlan::compute(&self.pictures, photo_layout, quoted, has_text);
-        let has_video_media = self.media.iter().any(|m| matches!(m.kind, Kind::Video));
-        let side_video = !terminal
-            && layout.desktop
-            && !quoted
-            && layout.grid
+        let quote_height = quote.and_then(|q| q.photo_height);
+        let beside = photo_plan.is_some_and(|p| p.beside);
+        let fit_video = desktop_grid
+            && grow
             && photo_plan.is_none()
-            && has_text
-            && layout.width >= 480.
-            && self
-                .media
-                .first()
-                .is_some_and(|m| m.cover.is_some() && matches!(m.kind, Kind::Video));
-        let fit_video = !terminal
-            && layout.desktop
-            && !quoted
-            && layout.grid
-            && photo_plan.is_none()
-            && !has_text
-            && self.original.is_none()
             && extras.is_none()
-            && self.media.len() == 1
-            && self.media[0].cover.is_some()
-            && matches!(self.media[0].kind, Kind::Video);
-        let pair_attachments = photo_plan.is_some_and(|p| p.beside) && !quoted && !has_video_media;
+            && matches!(self.media.as_slice(), [m] if m.cover.is_some() && matches!(m.kind, Kind::Video));
         let mut content = view()
             .min_w_0()
-            .when(
-                !side_video
-                    && !pair_attachments
-                    && !photo_plan.is_some_and(|p| p.beside)
-                    && layout.grid
-                    && !quoted
-                    && self.original.is_none(),
-                |v| v.flex_1(),
-            )
+            .when(grow && !beside, |v| v.flex_1())
             .gap(px(8.));
         if !self.title.is_empty() {
             content = content.child(
@@ -1028,12 +1042,25 @@ impl<A: Clone + 'static> Card<A> {
         if !self.runs.is_empty() {
             let text_font = if layout.desktop { 14. } else { font };
             let line_height = if layout.desktop {
-                22.
+                preview::LINE_HEIGHT
             } else {
                 text_font * 1.56
             };
-            let prose = rich_text::paragraph(self.runs.clone(), text_font, false, send)
-                .test_id(&format!("social-body-{id}"));
+            let runs = self.runs.clone();
+            let expanded = quote.map_or_else(|| signal(false), |q| q.expanded);
+            let body_id = format!("social-body-{id}");
+            let expand_id = format!("dynamic-{id}");
+            let prose = move |runs: Vec<Run<A>>, lines| {
+                rich_text::expandable(
+                    rich_text::paragraph(runs, text_font, false, send).test_id(&body_id),
+                    expand_id.clone(),
+                    lines,
+                    line_height,
+                    expanded,
+                    false,
+                    move || expanded.update(|v| *v = !*v),
+                )
+            };
             let lines = if quoted {
                 if layout.grid { 3 } else { 5 }
             } else if layout.desktop {
@@ -1047,123 +1074,62 @@ impl<A: Clone + 'static> Card<A> {
             } else {
                 6
             };
-            let expanded = signal(false);
-            content = content.child(rich_text::expandable(
-                prose,
-                format!("dynamic-{id}"),
-                lines,
-                line_height,
-                expanded,
-                false,
-                move || expanded.update(|v| *v = !*v),
-            ));
+            content = if let Some(height) = quote_height {
+                let title = if self.title.is_empty() {
+                    0.
+                } else {
+                    line_height + 8.
+                };
+                let limit = computed(move || {
+                    preview::quote_lines(height.get() - title - QUOTE_EXPAND_HEIGHT) as u32
+                });
+                content.child(dynamic(move || prose(runs.clone(), limit.get())))
+            } else {
+                content.child(prose(runs, lines))
+            };
         }
-        let media_id = |i: usize| {
-            if i == 0 {
+        let mut media = self.media.iter().enumerate().map(|(i, m)| {
+            let id = if i == 0 {
                 id.to_owned()
             } else {
                 format!("{id}-{i}")
+            };
+            m.render(&id, layout, quoted, fit_video, send, overlay, menu)
+        });
+        if let Some(plan) = photo_plan {
+            if plan.beside && !quoted && !self.media.iter().any(|m| matches!(m.kind, Kind::Video)) {
+                content = content.children(media.by_ref());
             }
-        };
-        if let Some(plan) = photo_plan.filter(|_| !pair_attachments) {
-            let gallery = photos(id, &self.pictures, plan, send, menu);
-            if plan.beside {
-                let text_col = content.flex_1().min_w_0();
-                let mut row = view()
-                    .w_full()
-                    .min_w_0()
-                    .flex_row()
-                    .items_start()
-                    .gap(px(PREVIEW_GAP));
-                if quoted {
-                    row = row.child(gallery).child(text_col);
-                } else {
-                    row = row.child(text_col).child(gallery);
+            let single = desktop_grid
+                && plan.beside
+                && !quoted
+                && self.title.is_empty()
+                && self.media.is_empty()
+                && self.pictures.len() == 1;
+            let caption = single
+                && self.original.is_none()
+                && extras.is_none()
+                && self.pictures[0].size.is_some_and(|(w, h)| w > h && h > 0);
+            let repost = single && self.original.is_some();
+            let gallery_plan = if caption || quote_height.is_some() || repost {
+                PhotoPlan {
+                    explicit_size: false,
+                    width: layout.width,
+                    ..plan
                 }
-                content = view()
-                    .w_full()
-                    .min_w_0()
-                    .when(layout.grid && !quoted && self.original.is_none(), |v| {
-                        v.flex_1()
-                    })
-                    .gap(px(8.))
-                    .child(row);
+            } else {
+                plan
+            };
+            let gallery = photos(id, &self.pictures, gallery_plan, send, menu);
+            if caption {
+                content = captioned_photo(content, gallery, plan);
+            } else if plan.beside {
+                content = plan.pair(content, gallery, layout, quote, repost, grow);
             } else {
                 content = content.child(gallery);
             }
         }
-        if side_video {
-            let video_card = self.media[0].render(
-                &media_id(0),
-                layout,
-                quoted,
-                true,
-                false,
-                send,
-                overlay,
-                menu,
-            );
-            let row = view()
-                .w_full()
-                .min_w_0()
-                .flex_row()
-                .items_start()
-                .gap(px(PREVIEW_GAP))
-                .child(content.flex_1().min_w_0())
-                .child(video_card);
-            content = view()
-                .w_full()
-                .min_w_0()
-                .when(layout.grid && !quoted && self.original.is_none(), |v| {
-                    v.flex_1()
-                })
-                .gap(px(8.))
-                .child(row)
-                .children(self.media.iter().enumerate().skip(1).map(|(i, m)| {
-                    m.render(
-                        &media_id(i),
-                        layout,
-                        quoted,
-                        false,
-                        false,
-                        send,
-                        overlay,
-                        menu,
-                    )
-                }));
-        } else {
-            content = content.children(self.media.iter().enumerate().map(|(i, m)| {
-                m.render(
-                    &media_id(i),
-                    layout,
-                    quoted,
-                    false,
-                    fit_video && i == 0,
-                    send,
-                    overlay,
-                    menu,
-                )
-            }));
-        }
-        if let Some(plan) = photo_plan.filter(|_| pair_attachments) {
-            let gallery = photos(id, &self.pictures, plan, send, menu);
-            let row = view()
-                .w_full()
-                .min_w_0()
-                .flex_row()
-                .items_start()
-                .gap(px(PREVIEW_GAP))
-                .child(content.flex_1().min_w_0())
-                .child(gallery);
-            content = view()
-                .w_full()
-                .min_w_0()
-                .when(layout.grid && !quoted && self.original.is_none(), |v| {
-                    v.flex_1()
-                })
-                .gap(px(8.))
-                .child(row);
-        }
+        content = content.children(media);
         let mut trailing_extras = extras;
         let has_content = has_text
             || photo_plan.is_some()
@@ -1177,12 +1143,23 @@ impl<A: Clone + 'static> Card<A> {
         if has_content {
             body = body.child(content);
         }
+        let fit_original =
+            desktop_grid && self.original.as_deref().is_some_and(Self::fits_quote_photo);
         if let Some(original) = &self.original {
+            let expanded = signal(false);
             body = body.child(
                 view()
                     .test_id(&format!("social-original-{id}"))
                     .w_full()
                     .when(layout.grid && layout.desktop, |v| v.flex_1())
+                    .when(fit_original, |v| {
+                        let long = preview::is_long(original.runs.iter().map(Run::label));
+                        let height = preview::quote_height(long, QUOTE_EXPAND_HEIGHT);
+                        v.flex_auto().style_when(
+                            move || !expanded.get(),
+                            move |v| v.max_h(px(QUOTE_INSETS + QUOTE_HEADER + height)),
+                        )
+                    })
                     .rounded(px(radius::SM))
                     .border_1()
                     .border_color(hairline_strong)
@@ -1198,10 +1175,13 @@ impl<A: Clone + 'static> Card<A> {
                     .child(original.render_inner(
                         &format!("{id}-original"),
                         Layout {
-                            width: (layout.width - 26.).max(1.),
+                            width: (layout.width - QUOTE_INSETS).max(1.),
                             ..layout
                         },
-                        true,
+                        Some(Quote {
+                            expanded,
+                            photo_height: fit_original.then(|| signal(preview::QUOTE_PHOTO_MIN)),
+                        }),
                         send,
                         overlay,
                         menu,
@@ -1247,8 +1227,95 @@ impl<A: Clone + 'static> Card<A> {
                         .child(icon(CHEVRON_RIGHT, 13., || MUTED.rgba())),
                 );
             }
-            body = body.child(bar);
+            body = body.child(bar.when(fit_original, |v| v.mt(auto())));
         }
         body
     }
+}
+
+pub(crate) struct RepostAuthor<F, M> {
+    pub name: String,
+    pub avatar: Option<String>,
+    pub test_id: String,
+    pub press: Option<F>,
+    pub menu: Option<M>,
+}
+
+pub(crate) fn repost_header<F, M>(
+    large: bool,
+    author: Option<RepostAuthor<F, M>>,
+    byline: Option<String>,
+) -> View
+where
+    F: Fn() + 'static,
+    M: Fn() + Copy + 'static,
+{
+    let avatar_size = if large { 22. } else { 18. };
+    let name_size = if large { 17. } else { 13. };
+    let meta_size = if large { 15. } else { 12. };
+    let author_part = if let Some(author) = author {
+        let label = format!("查看{}的空间", author.name);
+        view()
+            .flex_1()
+            .min_w_0()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(UserCard::avatar(author.avatar, avatar_size))
+            .child(
+                view()
+                    .test_id(&author.test_id)
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .when_some(author.menu, with_card_menu)
+                    .when_some(author.press, |v, press| {
+                        v.role(AccessibilityRole::Button)
+                            .label(label)
+                            .on_press(press)
+                    })
+                    .child(
+                        text(author.name)
+                            .text_size(px(name_size))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(INK)
+                            .number_of_lines(1),
+                    ),
+            )
+            .child(byline.map(|when| {
+                text(format!("· {when}"))
+                    .text_size(px(meta_size))
+                    .text_color(MUTED)
+                    .number_of_lines(1)
+                    .flex_shrink(1.)
+                    .min_w_0()
+            }))
+    } else {
+        view().flex_1().min_w_0().child(
+            text(byline.unwrap_or_else(|| "原动态".into()))
+                .text_size(px(meta_size))
+                .text_color(MUTED)
+                .number_of_lines(1),
+        )
+    };
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(author_part)
+        .child(
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .gap(px(2.))
+                .child(
+                    text("原动态")
+                        .text_size(px(meta_size))
+                        .text_color(MUTED)
+                        .number_of_lines(1),
+                )
+                .child(icon(CHEVRON_RIGHT, meta_size, || MUTED.rgba())),
+        )
 }

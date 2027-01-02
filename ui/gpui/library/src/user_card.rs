@@ -39,7 +39,7 @@ impl UserSelection {
         self.0 = None;
     }
 
-    pub fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         if let Some(selected) = &mut self.0 {
             selected.clear();
         }
@@ -167,7 +167,7 @@ impl<'a> UserCard<'a> {
         }
     }
 
-    pub fn avatar(mut self, avatar: Option<&'a String>) -> Self {
+    pub(crate) fn avatar(mut self, avatar: Option<&'a String>) -> Self {
         self.avatar = avatar;
         self
     }
@@ -177,12 +177,12 @@ impl<'a> UserCard<'a> {
         self
     }
 
-    pub fn badge(mut self, badge: impl IntoElement) -> Self {
+    pub(crate) fn badge(mut self, badge: impl IntoElement) -> Self {
         self.badges.push(badge.into_any_element());
         self
     }
 
-    pub fn live(mut self, live: bool) -> Self {
+    pub(crate) fn live(mut self, live: bool) -> Self {
         self.live = live;
         self
     }

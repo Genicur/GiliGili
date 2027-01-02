@@ -21,7 +21,7 @@ use ui_core::playlist::END_BEHAVIORS;
 
 use crate::{
     LocalHistory, SettingsView,
-    preferences::media::{MediaPrefs, PlaybackLayout, PlaybackLayouts, SystemMedia},
+    preferences::media::{LayoutTarget, MediaPrefs, PlaybackLayout, SystemMedia},
     ui::{self, Palette, player::rate_label},
 };
 
@@ -45,23 +45,25 @@ pub(super) const SCROLL_MINI: &str = "滚动时悬浮";
 pub(super) const CUSTOM_RATE_TITLE: &str = "自定义倍速";
 pub(super) const AUDIO_DELAY_TITLE: &str = "音画同步偏移";
 pub(super) const ONLINE_VIEWERS: &str = "显示在看人数";
+pub(super) const WINDOW_MODE: &str = "播放窗口模式";
 
 const LAYOUT_TITLE: &str = "默认播放布局";
-const LAYOUTS: [PlaybackLayout; 2] = [PlaybackLayout::Standard, PlaybackLayout::Theater];
+const LAYOUTS: [Option<PlaybackLayout>; 3] =
+    [Some(PlaybackLayout::Standard), Some(PlaybackLayout::Theater), None];
 
-fn layout_choice(layout: PlaybackLayout) -> (PlaybackLayout, &'static str) {
+fn layout_choice(layout: Option<PlaybackLayout>) -> (Option<PlaybackLayout>, &'static str) {
     let label = match layout {
-        PlaybackLayout::Standard => "标准",
-        PlaybackLayout::Theater => "影院",
+        Some(PlaybackLayout::Standard) => "标准",
+        Some(PlaybackLayout::Theater) => "影院",
+        None => "跟随上次",
     };
     (layout, label)
 }
 
-type LayoutField = fn(&mut PlaybackLayouts) -> &mut PlaybackLayout;
-const LAYOUT_FIELDS: [(&str, &str, LayoutField); 3] = [
-    ("video-layout", "视频", |layouts| &mut layouts.video),
-    ("bangumi-layout", "番剧", |layouts| &mut layouts.bangumi),
-    ("live-layout", "直播", |layouts| &mut layouts.live),
+const LAYOUT_FIELDS: [(&str, &str, LayoutTarget); 3] = [
+    ("video-layout", "视频", LayoutTarget::Video),
+    ("bangumi-layout", "番剧", LayoutTarget::Bangumi),
+    ("live-layout", "直播", LayoutTarget::Live),
 ];
 
 pub(super) fn matches_layout(title: &str, query: &str) -> bool {
@@ -125,29 +127,28 @@ fn system_media_children(
 
 impl SettingsView {
     fn playback_layout_row(&self, cx: &Context<Self>) -> Row {
-        let mut layouts = self.settings.media.layouts;
-        let controls = LAYOUT_FIELDS.map(|(id, label, field)| {
+        let controls = LAYOUT_FIELDS.map(|(id, label, target)| {
             playback_field(
                 label,
                 choice(
                     id,
                     label,
                     LAYOUTS.map(layout_choice),
-                    layout_choice(*field(&mut layouts)),
+                    layout_choice(self.settings.media.fixed_layout(target)),
                     move |view, layout, window, cx| {
                         view.edit_settings(window, cx, |settings| {
-                            *field(&mut settings.media.layouts) = layout
+                            settings.media.set_fixed_layout(target, layout)
                         })
                     },
                     cx,
                 )
-                .dropdown(ui::rem(84.)),
+                .dropdown(ui::rem(100.)),
             )
         });
         (
             Card::PlaybackBehavior,
             LAYOUT_TITLE,
-            "下次打开播放页时生效",
+            "下次打开播放页时生效。「跟随上次」按内容类型记住手动切换的布局，所有窗口共用。",
             playback_fields().children(controls).into_any_element(),
         )
     }
@@ -177,6 +178,27 @@ impl SettingsView {
         }
         let card = Card::PlaybackBehavior;
         rows.add(self.playback_layout_row(cx), cx);
+        if platform::capabilities().multi_window {
+            rows.add(
+                (
+                    card,
+                    WINDOW_MODE,
+                    "多窗口模式下，视频、番剧和直播共用一个独立窗口。打开新内容会停止上一次播放。右键选择「在新窗口打开」可另开窗口。",
+                    segmented(
+                        "playback-window-mode",
+                        [(false, "单窗口"), (true, "多窗口")],
+                        self.settings.window.separate_player,
+                        |view, separate, window, cx| {
+                            view.edit_settings(window, cx, |s| s.window.separate_player = separate);
+                        },
+                        cx,
+                    )
+                    .w(CONTROL_WIDTH)
+                    .into_any_element(),
+                ),
+                cx,
+            );
+        }
         let mini_player_row = (
             card,
             MINI_PLAYER,
@@ -226,19 +248,10 @@ impl SettingsView {
                 return;
             }
         };
-        let flag = |label: &'static str, value, field: PlayerFlag| {
-            (
-                card,
-                label,
-                "",
-                settings_switch(label, label, value, cx)
-                    .on_change(cx.listener(move |view, &checked, _, cx| {
-                        view.edit_player_options(cx, |options| *field(options) = checked);
-                    }))
-                    .into_any_element(),
-            )
-        };
-        rows.add(flag("进入详情页自动播放", options.autoplay, |o| &mut o.autoplay), cx);
+        rows.add(
+            self.player_flag_row("进入详情页自动播放", options.autoplay, |o| &mut o.autoplay, cx),
+            cx,
+        );
         if let Some(current) = END_BEHAVIORS
             .iter()
             .copied()
@@ -398,39 +411,51 @@ impl SettingsView {
         )
     }
 
+    fn player_flag_row(
+        &self,
+        label: &'static str,
+        value: bool,
+        field: PlayerFlag,
+        cx: &Context<Self>,
+    ) -> Row {
+        (
+            Card::PlaybackBehavior,
+            label,
+            "",
+            settings_switch(label, label, value, cx)
+                .on_change(cx.listener(move |view, &checked, _, cx| {
+                    view.edit_player_options(cx, |options| *field(options) = checked);
+                }))
+                .into_any_element(),
+        )
+    }
+
     fn interaction_rows(
         &self,
         options: &PlayerOptions,
         palette: Palette,
         cx: &Context<Self>,
     ) -> [Vec<Row>; 2] {
-        let card = Card::PlaybackBehavior;
-        let flag = |label: &'static str, value, field: PlayerFlag| {
-            (
-                card,
-                label,
-                "",
-                settings_switch(label, label, value, cx)
-                    .on_change(cx.listener(move |view, &checked, _, cx| {
-                        view.edit_player_options(cx, |options| *field(options) = checked);
-                    }))
-                    .into_any_element(),
-            )
-        };
         let [buttons, progress] = self.control_rows(options, palette, cx);
         let fullscreen = vec![
-            flag("开始播放时进入全屏", options.enter_fullscreen, |o| {
-                &mut o.enter_fullscreen
-            }),
-            flag("播放结束时退出全屏", options.exit_fullscreen, |o| {
-                &mut o.exit_fullscreen
-            }),
+            self.player_flag_row(
+                "开始播放时进入全屏",
+                options.enter_fullscreen,
+                |o| &mut o.enter_fullscreen,
+                cx,
+            ),
+            self.player_flag_row(
+                "播放结束时退出全屏",
+                options.exit_fullscreen,
+                |o| &mut o.exit_fullscreen,
+                cx,
+            ),
             buttons,
         ];
         let controls = vec![
             progress,
             (
-                card,
+                Card::PlaybackBehavior,
                 ONLINE_VIEWERS,
                 "在视频、番剧和影视画面的左上角显示同时观看人数。",
                 self.settings_toggle(
@@ -445,10 +470,11 @@ impl SettingsView {
             self.volume_limit_row(cx),
             self.balance_row(cx),
             self.audio_delay_row(cx),
-            flag(
+            self.player_flag_row(
                 "最小化时暂停，恢复窗口后继续播放（仅音频除外）",
                 options.pause_hidden,
                 |o| &mut o.pause_hidden,
+                cx,
             ),
         ];
         [fullscreen, controls]
@@ -774,6 +800,7 @@ mod tests {
             "番剧与影视",
             "默认播放模式",
             "影院模式",
+            "跟随上次",
             "标准",
             "视频",
             "番剧",

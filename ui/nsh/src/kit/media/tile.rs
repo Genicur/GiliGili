@@ -29,7 +29,16 @@ impl VideoTile {
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
     ) -> View {
-        self.grid_revealed(index, state, open, options, creator, None, None)
+        self.grid_revealed(
+            index,
+            state,
+            move |_| open(),
+            options,
+            creator,
+            None,
+            None,
+            |v| v,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -37,11 +46,12 @@ impl VideoTile {
         self,
         index: impl Fn() -> usize + Copy + 'static,
         state: impl Fn() -> TileState + 'static,
-        open: impl Fn() + 'static,
+        open: impl Fn(ElementRef) + 'static,
         options: impl Fn() + Copy + 'static,
         creator: impl Fn() + Copy + 'static,
         reveal: Option<RevealSlot>,
         preview: Option<&dyn CardPreview>,
+        bind: impl FnOnce(View) -> View,
     ) -> View {
         let state = computed(state);
         let focused = move || state.get().focused;
@@ -70,9 +80,12 @@ impl VideoTile {
                 summary
             }
         };
+        let anchor = element_ref();
+        let open = move || open(anchor);
         let art = self
             .cover
             .render_revealed(Format::Grid(geo), reveal)
+            .element_ref(&anchor)
             .w_full()
             .child(dynamic(move || {
                 if ranked() || geo.get().portrait {
@@ -173,7 +186,7 @@ impl VideoTile {
             let base = base.on_press(open);
             let base = match preview {
                 Some(preview) => preview.bind(base),
-                None => with_card_menu(base, options),
+                None => bind(with_card_menu(base, options)),
             };
             focus_card_chrome(base, ctx, focused, tokens::radius::LG).bg(move || {
                 if shows_focus(ctx.get(), focused()) {
@@ -242,18 +255,21 @@ impl VideoTile {
         let meta_height = move || geo.get().metadata_height;
         let owner = move || {
             dynamic(move || {
-                let portrait = geo.get().portrait;
+                let metrics = geo.get();
                 ui_nsh_widgets::tile_owner(
                     move || data.get().owner.clone(),
-                    move || geo.get().owner_scale(phone),
-                    portrait,
+                    move || metrics.owner_size(phone),
+                    metrics.owner_weight(),
                     move || {
-                        if portrait || crate::terminal() {
+                        if metrics.portrait || crate::terminal() {
                             tokens::MUTED.rgba()
                         } else if policy.is_tv() {
                             tokens::INK.rgba()
                         } else {
-                            tokens::INK.rgba().blend(tokens::MUTED.rgba().opacity(0.4))
+                            let muted = if metrics.two_column_phone { 0.6 } else { 0.4 };
+                            tokens::INK
+                                .rgba()
+                                .blend(tokens::MUTED.rgba().opacity(muted))
                         }
                     },
                 )
@@ -366,14 +382,15 @@ impl VideoTile {
                         )),
                 );
         }
+        let title_weight = computed(move || geo.get().title_weight());
         ui_nsh_widgets::tile_caption(
-            move || data.get().title.clone(),
+            move || geo.get().display_title(&data.get().title).into_owned(),
             move || ui_nsh_widgets::TitleMetrics {
                 size: geo.get().title,
                 line_height: geo.get().title_line,
                 single_line: state.get().single_line,
             },
-            FontWeight(design::CARD_WEIGHT),
+            move || FontWeight(title_weight.get()),
             move || {
                 (if hovered.get() {
                     tokens::ACCENT
@@ -384,7 +401,7 @@ impl VideoTile {
             },
             self.metadata(state, overflow, owner),
         )
-        .mt(move || px(design::TITLE_GAP * geo.get().scale))
+        .mt(move || px(geo.get().title_gap()))
     }
     fn creator_slot(
         self,
@@ -462,7 +479,7 @@ impl VideoTile {
             let g = geo.get();
             let scale = font_scale();
             let font = format!("{}px sans-serif", g.metadata * scale);
-            let owner_size = 12. * g.owner_scale(phone) * scale;
+            let owner_size = g.owner_size(phone) * scale;
             let end = video.owner.char_indices().nth(5);
             let owner = end.map_or(video.owner.as_str(), |(end, _)| &video.owner[..end]);
             let minimum = if phone && end.is_some() {
@@ -470,10 +487,13 @@ impl VideoTile {
             } else {
                 0.
             };
-            let owner_width = measure_text(&format!("500 {owner_size}px sans-serif"), owner)
-                .0
-                .max(minimum)
-                .ceil();
+            let owner_width = measure_text(
+                &format!("{} {owner_size}px sans-serif", g.owner_weight().0),
+                owner,
+            )
+            .0
+            .max(minimum)
+            .ceil();
             let mut remaining = g.inner_width - menu() - owner_width;
             let mut fits = |count: &u64| {
                 let needed =
@@ -529,11 +549,21 @@ impl VideoTile {
 }
 
 impl TileMetrics {
-    fn owner_scale(self, phone: bool) -> f32 {
-        if phone {
-            self.metadata / 12.
+    fn owner_size(self, phone: bool) -> f32 {
+        if self.two_column_phone {
+            11.5
+        } else if phone {
+            self.metadata
         } else {
-            self.scale
+            12. * self.scale
+        }
+    }
+
+    fn owner_weight(self) -> FontWeight {
+        if self.two_column_phone || self.portrait {
+            FontWeight::NORMAL
+        } else {
+            FontWeight::MEDIUM
         }
     }
 }

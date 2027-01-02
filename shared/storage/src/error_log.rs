@@ -78,7 +78,7 @@ impl Drop for ScopeGuard {
     }
 }
 
-pub fn active_scope() -> String {
+fn active_scope() -> String {
     SCOPES.with(|stack| {
         let Ok(stack) = stack.try_borrow() else {
             return String::new();

@@ -14,7 +14,7 @@ use app_core::{
     snapshots::LIVE_AREAS,
 };
 use gpui_kit::{
-    App, ClickEvent, Context, Div, FontWeight, ScrollHandle, Task, Window,
+    App, ClickEvent, Context, Div, FontWeight, Pixels, ScrollHandle, Stateful, Task, Window,
     assets::IconName,
     canvas,
     component::{
@@ -57,6 +57,51 @@ use crate::{
 
 mod preview;
 mod subareas;
+
+pub(crate) fn rail_scroll_arrows(
+    rail: &ScrollHandle,
+    overflow: Pixels,
+    cover_height: Pixels,
+    scale: f32,
+    group: &'static str,
+    ids: [&'static str; 2],
+    palette: Palette,
+) -> impl Iterator<Item = Stateful<Div>> {
+    let offset = -rail.offset().x;
+    let rail = rail.clone();
+    [
+        (ids[0], "向左翻页", IconName::ChevronLeft, 1., offset > px(0.5)),
+        (ids[1], "向右翻页", IconName::ChevronRight, -1., overflow - offset > px(0.5)),
+    ]
+    .into_iter()
+    .filter(|(_, _, _, _, available)| *available)
+    .map(move |(id, label, icon, direction, _)| {
+        let rail = rail.clone();
+        let arrow_size = px(28. * scale);
+        div()
+            .id(id)
+            .absolute()
+            .top((cover_height - arrow_size) / 2.)
+            .when(direction > 0., |arrow| arrow.left_2())
+            .when(direction < 0., |arrow| arrow.right_2())
+            .opacity(0.)
+            .group_hover(group, |arrow| arrow.opacity(1.))
+            .child(
+                ui::page::icon_button("page", icon, label)
+                    .outline()
+                    .rounded_full()
+                    .p_0()
+                    .size(arrow_size)
+                    .bg(palette.popover_fill())
+                    .border_color(palette.panel_border())
+                    .text_color(rgb(palette.ink))
+                    .tab_stop(false)
+                    .on_click(move |_, window, _| {
+                        scroll_by(&rail, rail.bounds().size.width * (direction * 0.75), window);
+                    }),
+            )
+    })
+}
 
 pub(crate) use preview::LivePreview;
 
@@ -725,45 +770,15 @@ impl MainView {
         .left_0()
         .w(px(content_width))
         .h(layout.cover_height);
-        let offset = -rail.offset().x;
-        let arrows = [
-            ("live-following-prev", "向左翻页", IconName::ChevronLeft, 1., offset > px(0.5)),
-            (
-                "live-following-next",
-                "向右翻页",
-                IconName::ChevronRight,
-                -1.,
-                overflow - offset > px(0.5),
-            ),
-        ]
-        .into_iter()
-        .filter(|(_, _, _, _, available)| *available)
-        .map(|(id, label, icon, direction, _)| {
-            let rail = rail.clone();
-            let arrow_size = px(28. * layout.scale);
-            div()
-                .id(id)
-                .absolute()
-                .top((layout.cover_height - arrow_size) / 2.)
-                .when(direction > 0., |arrow| arrow.left_2())
-                .when(direction < 0., |arrow| arrow.right_2())
-                .opacity(0.)
-                .group_hover("live-following", |arrow| arrow.opacity(1.))
-                .child(
-                    ui::page::icon_button("page", icon, label)
-                        .outline()
-                        .rounded_full()
-                        .p_0()
-                        .size(arrow_size)
-                        .bg(palette.popover_fill())
-                        .border_color(palette.panel_border())
-                        .text_color(rgb(palette.ink))
-                        .tab_stop(false)
-                        .on_click(move |_, window, _| {
-                            scroll_by(&rail, rail.bounds().size.width * (direction * 0.75), window);
-                        }),
-                )
-        });
+        let arrows = rail_scroll_arrows(
+            &rail,
+            overflow,
+            layout.cover_height,
+            layout.scale,
+            "live-following",
+            ["live-following-prev", "live-following-next"],
+            palette,
+        );
         let view = cx.weak_entity();
         let tiles: Vec<_> = rooms
             .iter()
@@ -1238,6 +1253,7 @@ mod tests {
             title: String::new(),
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             area: None,
             cover: None,
             first_frame: Some(snapshot.into()),
@@ -1311,6 +1327,7 @@ mod tests {
             title: String::new(),
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             area: None,
             cover: None,
             first_frame: Some(snapshot.into()),

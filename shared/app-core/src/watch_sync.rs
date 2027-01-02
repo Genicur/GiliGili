@@ -18,6 +18,7 @@ use crate::{
 };
 
 pub const RESUME_TIMEOUT: Duration = Duration::from_millis(1200);
+const CONFIRMATION_TOLERANCE_SECS: u64 = 1;
 const MINIMUM_PLAYBACK: Duration = Duration::from_secs(4);
 const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 const SAMPLE_JITTER: Duration = Duration::from_millis(150);
@@ -48,10 +49,46 @@ pub struct WatchReport {
     pub point: WatchPoint,
 }
 
+impl WatchReport {
+    pub fn confirmed_by(&self, remote: WatchPoint) -> Option<WatchPoint> {
+        checkpoints_match(self.point, remote, CONFIRMATION_TOLERANCE_SECS).then_some(self.point)
+    }
+}
+
 #[derive(Default)]
 pub struct RecentWatches {
     pub videos: Vec<RemotePlaybackActivity>,
     pub seasons: Vec<crate::pgc_browse::PgcWatch>,
+}
+
+impl RecentWatches {
+    pub fn confirmed_point(&self, report: &WatchReport) -> Option<WatchPoint> {
+        let cid = report.point.cid;
+        let progress = match report.season {
+            Some(beat) => {
+                let watch = self.seasons.iter().find(|watch| {
+                    watch.season == beat.target.season && watch.episode == beat.target.episode
+                })?;
+                watch.progress?.into()
+            }
+            None => {
+                self.videos
+                    .iter()
+                    .find(|watch| watch.bvid == report.bvid && watch.cid == Some(cid))?
+                    .progress
+            }
+        };
+        report.confirmed_by(WatchPoint { cid, progress })
+    }
+}
+
+impl From<Progress> for WatchProgress {
+    fn from(progress: Progress) -> Self {
+        match progress {
+            Progress::Completed => Self::Completed,
+            Progress::Elapsed(time) => Self::At(time),
+        }
+    }
 }
 
 pub struct RecentWatchPage {
@@ -156,13 +193,7 @@ impl Application {
             return Ok(self
                 .remote
                 .read_season_progress(target, &cookie)?
-                .map(|progress| WatchPoint {
-                    cid,
-                    progress: match progress {
-                        Progress::Completed => WatchProgress::Completed,
-                        Progress::Elapsed(time) => WatchProgress::At(time),
-                    },
-                }));
+                .map(|progress| WatchPoint { cid, progress: progress.into() }));
         }
         self.remote.read_watch_point(uid, bvid, cid, &cookie)
     }
@@ -221,6 +252,7 @@ pub fn merge_resume(
     let Some(base) = base else {
         return ResumeMerge::KeepLocal;
     };
+    let same_checkpoint = |a, b| checkpoints_match(a, b, 0);
     if same_checkpoint(local, remote) || same_checkpoint(base, remote) {
         ResumeMerge::KeepLocal
     } else if same_checkpoint(base, local) {
@@ -261,10 +293,12 @@ pub fn resolve_resume(
     Some(ResolvedResume { cid: part.cid, part: part.number, position })
 }
 
-pub fn same_checkpoint(left: WatchPoint, right: WatchPoint) -> bool {
+fn checkpoints_match(left: WatchPoint, right: WatchPoint, tolerance_secs: u64) -> bool {
     left.cid == right.cid
         && match (left.progress, right.progress) {
-            (WatchProgress::At(left), WatchProgress::At(right)) => left.as_secs() == right.as_secs(),
+            (WatchProgress::At(left), WatchProgress::At(right)) => {
+                left.as_secs().abs_diff(right.as_secs()) <= tolerance_secs
+            }
             (WatchProgress::Completed, WatchProgress::Completed) => true,
             _ => false,
         }
@@ -700,6 +734,90 @@ mod tests {
             cid: NonZeroU64::new(cid).unwrap(),
             progress: WatchProgress::At(millis(time)),
         }
+    }
+
+    fn report_at(point: WatchPoint) -> WatchReport {
+        let aid = NonZeroU64::MIN;
+        WatchReport {
+            aid,
+            bvid: Bvid::from_aid(aid).unwrap(),
+            point,
+            season: None,
+        }
+    }
+
+    #[test]
+    fn cloud_confirmation_allows_one_reported_second_only_for_the_same_part_and_state() {
+        let local = point(1, 620_495);
+        let report = report_at(local);
+        let base = report.confirmed_by(point(1, 619_000));
+        assert_eq!(base, Some(local));
+        assert_eq!(report.confirmed_by(point(1, 621_000)), Some(local));
+        assert_eq!(report.confirmed_by(point(1, 618_999)), None);
+        assert_eq!(report.confirmed_by(point(2, 620_000)), None);
+        assert_eq!(
+            report.confirmed_by(WatchPoint { cid: local.cid, progress: WatchProgress::Completed }),
+            None
+        );
+
+        let later = point(1, 645_000);
+        assert_eq!(merge_resume(Some(local), base, Some(later)), ResumeMerge::UseRemote(later));
+    }
+
+    #[test]
+    fn history_confirmation_requires_the_reported_video_part_or_season_episode() {
+        let id = NonZeroU64::MIN;
+        let other = NonZeroU64::new(2).unwrap();
+        let mut report = report_at(point(1, 620_495));
+        let mut history = RecentWatches::default();
+        history.videos.push(RemotePlaybackActivity {
+            bvid: report.bvid.clone(),
+            part: None,
+            cid: Some(other),
+            watched_at: chrono::Utc::now(),
+            progress: point(1, 619_000).progress,
+        });
+        assert_eq!(history.confirmed_point(&report), None);
+        history.videos[0].cid = Some(id);
+        assert_eq!(history.confirmed_point(&report), Some(report.point));
+        history.videos[0].bvid = Bvid::from_aid(other).unwrap();
+        assert_eq!(history.confirmed_point(&report), None);
+
+        report.season = Some(SeasonHeartbeat {
+            target: SeasonWatch {
+                season: id,
+                episode: id,
+                category: None,
+                duration: millis(1_200_000),
+            },
+            session: uuid::Uuid::nil(),
+            started_at: 0,
+            played: millis(10_000),
+            furthest: millis(620_495),
+        });
+        history.seasons.push(crate::pgc_browse::PgcWatch {
+            season: id,
+            episode: other,
+            number: None,
+            viewed_at: chrono::Utc::now(),
+            progress: Some(Progress::Elapsed(millis(619_000))),
+            duration: None,
+        });
+        assert_eq!(history.confirmed_point(&report), None);
+        history.seasons[0].episode = id;
+        assert_eq!(history.confirmed_point(&report), Some(report.point));
+        history.seasons[0].progress = Some(Progress::Elapsed(millis(13_000)));
+        assert_eq!(history.confirmed_point(&report), None);
+    }
+
+    #[test]
+    fn resume_merge_detects_whole_second_changes_on_either_side() {
+        let base = point(1, 619_000);
+        let next = point(1, 620_495);
+        let later = point(1, 645_000);
+        assert_eq!(merge_resume(Some(next), Some(base), Some(later)), ResumeMerge::Conflict);
+        assert_eq!(merge_resume(Some(later), Some(base), Some(next)), ResumeMerge::Conflict);
+        assert_eq!(merge_resume(Some(base), Some(base), Some(next)), ResumeMerge::UseRemote(next));
     }
 
     #[test]

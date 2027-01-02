@@ -539,7 +539,10 @@ public final class MainActivity extends Activity {
         if (focused) {
             if (qrScan != null) qrScan.onFocus();
             links.check(this, app);
-            if (fullscreen) applyFullscreenBars();
+            if (fullscreen) {
+                rotation.syncLandscape();
+                applyFullscreenBars();
+            }
             nudgeLaunchFrame("focus", false);
         } else if (app != null) {
             rightDown = false;

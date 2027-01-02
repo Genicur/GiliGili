@@ -8,6 +8,21 @@ const SEGMENT_PADDING: f32 = 7.;
 const SWATCH_GAP: f32 = 5.;
 pub const SEGMENT_HEIGHT: f32 = 32.;
 pub const SEGMENT_INSET: f32 = 3.;
+const STEP_BUTTON: f32 = 36.;
+
+fn stepper_readout_width() -> Points {
+    nsh_core::element::cell_size()
+        .map_or_else(|| px(96. * font_scale().max(1.)), |cell| cell.width * 13.)
+}
+
+pub fn stepper_width(reset: bool) -> f32 {
+    let extra = if reset {
+        tokens::space::XS + numeric::RESET_WIDTH
+    } else {
+        0.
+    };
+    stepper_readout_width().0 + 2. * STEP_BUTTON + 4. * tokens::hairline_width().0 + extra
+}
 
 pub fn stepper(
     ctx: Memo<impl ControlContext>,
@@ -31,7 +46,7 @@ pub fn stepper(
         )
         .label(format!("{name}{title}"))
         .test_id(&format!("{id}-{action}"))
-        .size(px(36.))
+        .size(px(STEP_BUTTON))
     };
     view()
         .flex_row()
@@ -54,7 +69,7 @@ pub fn stepper(
                         .border_r(tokens::hairline_width)
                         .border_color(tokens::hairline)
                         .items_center()
-                        .child(readout),
+                        .child(readout.w(stepper_readout_width)),
                 )
                 .child(step("+", "增加", 1)),
         )

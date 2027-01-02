@@ -32,7 +32,7 @@ use media_core::{
 pub use audio::{AudioMeter, PlaybackPause};
 pub use audio_add::AudioAdd;
 use diagnostics::{Measurements, playback_info};
-pub use options::{BACKWARD_CACHE_MIB, configure};
+pub use options::configure;
 pub use output::{Changes, Render, VideoOutput};
 use wake::{ClientWake, Wake};
 
@@ -1281,6 +1281,15 @@ fn play_url<V: VideoOutput>(
                 Event::PlaybackRestart => {
                     measurements.invalidate_sample();
                     stream.observe(StreamEvent::Restarted);
+                    if active
+                        && video
+                        && stream.ready()
+                        && playback.pause.is_paused()
+                        && playback.output.video_visible()
+                    {
+                        playback.video.redraw();
+                        redraw = true;
+                    }
                     status_changed = true;
                 }
                 Event::PropertyChange { name, change, .. } => properties.observe(name, change),
@@ -1543,6 +1552,7 @@ fn play_url<V: VideoOutput>(
             }
         };
         if stream.ready() && (reconfigured || became_ready || info.is_none()) {
+            status.demux_start = mpv.get_property::<f64>("demuxer-start-time").ok();
             let mut updated = playback_info(mpv, online.then_some(candidate));
             if video_decoding_disabled && let Some(previous) = &info {
                 updated.video = previous.video.clone();

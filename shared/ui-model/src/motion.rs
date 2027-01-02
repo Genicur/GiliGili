@@ -47,37 +47,6 @@ pub fn confirm_pop_scale(t: f32) -> f32 {
     }
 }
 
-pub fn toggle_pulse_scale(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    if t <= 0.55 {
-        let p = ease_out_cubic(t / 0.55);
-        TOGGLE_PULSE_START_SCALE + (TOGGLE_PULSE_PEAK_SCALE - TOGGLE_PULSE_START_SCALE) * p
-    } else {
-        let p = ease_out_cubic((t - 0.55) / 0.45);
-        TOGGLE_PULSE_PEAK_SCALE + (1. - TOGGLE_PULSE_PEAK_SCALE) * p
-    }
-}
-
-pub fn reject_shake_px(t: f32) -> f32 {
-    let t = t.clamp(0., 1.);
-    let points = [
-        (0.0, 0.0),
-        (0.22, -REJECT_SHAKE_PX),
-        (0.50, REJECT_SHAKE_PX),
-        (0.76, -REJECT_SHAKE_PX * 0.48),
-        (1.0, 0.0),
-    ];
-    for pair in points.windows(2) {
-        let (t0, v0) = pair[0];
-        let (t1, v1) = pair[1];
-        if t <= t1 {
-            let p = ((t - t0) / (t1 - t0)).clamp(0., 1.);
-            return v0 + (v1 - v0) * p;
-        }
-    }
-    0.
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,14 +100,5 @@ mod tests {
         assert!((confirm_pop_scale(0.) - CONFIRM_POP_START_SCALE).abs() < 1e-5);
         assert!(confirm_pop_scale(0.45) > 1.1);
         assert!((confirm_pop_scale(1.) - 1.).abs() < 1e-5);
-
-        assert!((toggle_pulse_scale(0.) - TOGGLE_PULSE_START_SCALE).abs() < 1e-5);
-        assert!(toggle_pulse_scale(0.55) >= 1.04);
-        assert!((toggle_pulse_scale(1.) - 1.).abs() < 1e-5);
-
-        assert_eq!(reject_shake_px(0.), 0.);
-        assert!(reject_shake_px(0.22) < 0.);
-        assert!(reject_shake_px(0.50) > 0.);
-        assert_eq!(reject_shake_px(1.), 0.);
     }
 }

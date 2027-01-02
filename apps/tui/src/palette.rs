@@ -571,7 +571,9 @@ fn category(command: &Command, playback: Playback) -> &'static str {
         Action::Key("palette" | "help") => "应用",
         Action::Press(KeyCode::Char('S'), _) => "播放",
         Action::Press(..) if matches!(playback, Playback::File { .. }) => "播放",
+        Action::Press(KeyCode::Char('d' | 'u'), KeyModifiers::CONTROL) => "页面",
         Action::Press(..) | Action::Key("left" | "right" | "down" | "up") => "导航",
+        Action::Key("forward" | "rewind") if playback == Playback::Live => "导航",
         Action::Key("ok") if playback != Playback::Gallery => "导航",
         Action::Settings(_) => "设置",
         Action::Search(_)
@@ -593,8 +595,8 @@ fn category(command: &Command, playback: Playback) -> &'static str {
         | Action::Speed(_) => "播放",
         Action::Navigate("refresh" | "first" | "last" | "previousTab" | "nextTab") => "页面",
         Action::Navigate(_) | Action::Shortcut("secondary-b") => "导航",
-        Action::Key("pageUp" | "pageDown") if command.2.starts_with("Ctrl+") => "页面",
         Action::Key(_) if playback == Playback::Gallery => "图片",
+        Action::Key("sort") => "页面",
         Action::Key("menu") if !matches!(playback, Playback::Video | Playback::Live) => "页面",
         Action::Shortcut(_)
             if matches!(command.1, "like" | "coin" | "favorite" | "follow" | "send" | "copy link") =>
@@ -807,12 +809,21 @@ pub struct CommandContext<'a> {
     pub finding: bool,
 }
 
-impl Palette {
-    #[cfg(test)]
-    pub fn new(playing: Playback, search: bool) -> Self {
-        Self::open(playing, if search { Mode::Search } else { Mode::Commands }, &[])
+#[cfg(test)]
+fn context(playing: Playback) -> CommandContext<'static> {
+    CommandContext {
+        playing,
+        help: false,
+        rail: &[],
+        reading: false,
+        storyboard: true,
+        card: None,
+        find: false,
+        finding: false,
     }
+}
 
+impl Palette {
     pub fn search(playing: Playback, query: &str) -> Self {
         let mut panel = Self::open_unfiltered(playing, Mode::Search, &[]);
         panel.paste(query);
@@ -910,7 +921,7 @@ impl Palette {
         panel
     }
 
-    fn apply_reading(&mut self, reading: bool) -> bool {
+    fn apply_reading(&mut self, reading: bool) {
         if reading && matches!(self.playing, Playback::Mini | Playback::MiniLive) {
             let index = self
                 .commands
@@ -919,20 +930,16 @@ impl Palette {
                 .unwrap_or(self.commands.len());
             self.commands
                 .insert(index, cmd("评论排序", "sort comments", "评论 排序", "o", Action::Key("sort")));
-            return true;
         }
-        false
     }
 
-    fn apply_storyboard(&mut self, enabled: bool) -> bool {
+    fn apply_storyboard(&mut self, enabled: bool) {
         if !enabled && self.playing == Playback::Video {
             self.commands.retain(|row| row.3 != STORYBOARD);
-            return true;
         }
-        false
     }
 
-    fn apply_card(&mut self, card: Option<&Card>) -> bool {
+    fn apply_card(&mut self, card: Option<&Card>) {
         if let Some(card) = card {
             let index = self
                 .commands
@@ -940,33 +947,7 @@ impl Palette {
                 .position(|item| item.3 == Action::Key("menu"))
                 .map_or(self.commands.len(), |i| i + 1);
             self.commands.splice(index..index, card.entries());
-            return true;
         }
-        false
-    }
-
-    #[cfg(test)]
-    pub fn with_reading(mut self, reading: bool) -> Self {
-        if self.apply_reading(reading) {
-            self.filter();
-        }
-        self
-    }
-
-    #[cfg(test)]
-    pub fn with_storyboard(mut self, enabled: bool) -> Self {
-        if self.apply_storyboard(enabled) {
-            self.filter();
-        }
-        self
-    }
-
-    #[cfg(test)]
-    pub fn with_card(mut self, card: Option<&Card>) -> Self {
-        if self.apply_card(card) {
-            self.filter();
-        }
-        self
     }
 
     fn open_unfiltered(playing: Playback, mode: Mode, rail: &[String]) -> Self {
@@ -1135,7 +1116,9 @@ impl Palette {
             }
             if self.playing.can_search()
                 && let Some((verb, arg)) = query.split_once(char::is_whitespace)
-                && matches!(verb, "open" | "search" | "打开" | "搜索")
+                && (verb.eq_ignore_ascii_case("open")
+                    || verb.eq_ignore_ascii_case("search")
+                    || matches!(verb, "打开" | "搜索"))
             {
                 self.results.push(plain(
                     "搜索或打开链接",
@@ -1794,19 +1777,31 @@ fn highlight(buf: &mut Buffer, row: Rect, x: u16, text: &str, query: &str, ink: 
             continue;
         }
         let mut offset = 0;
+        let mut graphemes = text.grapheme_indices(true).peekable();
         let mut col = x;
-        let mut word_width = None;
         while let Some(rel) = find_ignore_ascii_case(&text[offset..], word) {
             let start = offset + rel;
             let end = start + word.len();
-            col = col.saturating_add(find::display_width(&text[offset..start]) as u16);
-            let w = *word_width.get_or_insert_with(|| find::display_width(&text[start..end]) as u16);
-            let span = Rect::new(col, row.y, w, 1).intersection(row);
+            while let Some(&(i, g)) = graphemes.peek() {
+                if i + g.len() > start {
+                    break;
+                }
+                col = col.saturating_add(find::grapheme_width(g) as u16);
+                graphemes.next();
+            }
+            let span_start = col;
+            while let Some(&(i, g)) = graphemes.peek() {
+                if i >= end {
+                    break;
+                }
+                col = col.saturating_add(find::grapheme_width(g) as u16);
+                graphemes.next();
+            }
+            let span = Rect::new(span_start, row.y, col.saturating_sub(span_start), 1).intersection(row);
             if !span.is_empty() {
                 buf.set_style(span, style);
             }
-            col = col.saturating_add(w);
-            offset = end;
+            offset = graphemes.peek().map_or(text.len(), |&(i, _)| i);
         }
     }
 }
@@ -1844,7 +1839,7 @@ mod tests {
     }
 
     #[test]
-    fn highlight_matches_ascii_case_insensitively_across_cjk_without_rescanning() {
+    fn highlight_matches_ascii_case_insensitively_across_cjk() {
         let row = Rect::new(0, 0, 24, 1);
         let text = "中文 Abc 与 ABC 测试";
         let mut buf = Buffer::empty(row);
@@ -1857,31 +1852,49 @@ mod tests {
         }
         assert_eq!(buf[(0, 0)].fg, Color::Reset);
         assert_eq!(buf[(8, 0)].fg, Color::Reset);
+
+        let keycap = "1️⃣ test 1";
+        let mut buf = Buffer::empty(row);
+        buf.set_stringn(0, 0, keycap, 24, Style::new());
+        highlight(&mut buf, row, 0, keycap, "1", accent);
+        for col in [0, 1, 8] {
+            assert_eq!(buf[(col, 0)].fg, Color::Cyan, "keycap col {col}");
+            assert!(buf[(col, 0)].modifier.contains(Modifier::BOLD), "keycap col {col}");
+        }
+        assert_eq!(buf[(7, 0)].fg, Color::Reset);
     }
 
     #[test]
     fn storyboard_is_only_available_on_the_primary_video_surface() {
         for alias in [":storyboard", "分镜预览"] {
-            let mut panel = Palette::commands(Playback::Video, false, &[]);
+            let mut panel = Palette::commands_for(context(Playback::Video));
             panel.handle(Event::Paste(alias.into()));
             assert_eq!(panel.handle(key(KeyCode::Enter)), Some(STORYBOARD));
         }
-        let help = Palette::commands(Playback::Video, true, &[]);
-        assert!(help.results.iter().any(|row| row.2 == "Shift+S" && row.3 == STORYBOARD));
-        for context in [
-            Playback::Idle,
-            Playback::Live,
-            Playback::Mini,
-            Playback::MiniLive,
-            Playback::Preview,
-            Playback::File { subtitles: false },
-            Playback::Video,
+        let mut help = Palette::commands_for(CommandContext { help: true, ..context(Playback::Video) });
+        help.handle(Event::Paste("Shift+S".into()));
+        assert_eq!(help.handle(key(KeyCode::Enter)), Some(STORYBOARD));
+
+        let mut disabled_help = Palette::commands_for(CommandContext {
+            help: true,
+            storyboard: false,
+            ..context(Playback::Video)
+        });
+        disabled_help.handle(Event::Paste("Shift+S".into()));
+        assert_eq!(disabled_help.handle(key(KeyCode::Enter)), None);
+
+        for (mode, storyboard) in [
+            (Playback::Idle, true),
+            (Playback::Live, true),
+            (Playback::Mini, true),
+            (Playback::MiniLive, true),
+            (Playback::Preview, true),
+            (Playback::File { subtitles: false }, true),
+            (Playback::Video, false),
         ] {
-            let mut panel = Palette::commands(context, false, &[]).with_storyboard(false);
-            assert!(!panel.commands.iter().any(|row| row.3 == STORYBOARD));
+            let mut panel = Palette::commands_for(CommandContext { storyboard, ..context(mode) });
             panel.handle(Event::Paste("storyboard".into()));
-            assert!(panel.error.is_some());
-            assert_eq!(panel.handle(key(KeyCode::Enter)), None);
+            assert_eq!(panel.handle(key(KeyCode::Enter)), None, "{mode:?}");
         }
     }
 
@@ -1916,7 +1929,7 @@ mod tests {
                 ("seek +1:02", 62., true),
                 ("seek -0.25", -0.25, true),
             ] {
-                let mut panel = Palette::new(playback, false);
+                let mut panel = Palette::commands(playback, false, &[]);
                 for ch in command.chars() {
                     panel.handle(key(KeyCode::Char(ch)));
                 }
@@ -1934,14 +1947,14 @@ mod tests {
     fn precise_levels_respect_the_playback_context_and_shared_rate_format() {
         for playback in [Playback::Video, Playback::Mini, Playback::Live, Playback::MiniLive] {
             for (command, level) in [("volume 0", 0), (":volume 35", 35), ("volume 100%", 100)] {
-                let mut panel = Palette::new(playback, false);
+                let mut panel = Palette::commands(playback, false, &[]);
                 panel.handle(Event::Paste(command.into()));
                 assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Volume(level)));
             }
         }
         for playback in [Playback::Video, Playback::Mini] {
             for (command, rate) in [(":speed 1.25", 125), ("speed 0.25×", 25), ("speed 4x", 400)] {
-                let mut panel = Palette::new(playback, false);
+                let mut panel = Palette::commands(playback, false, &[]);
                 panel.handle(Event::Paste(command.into()));
                 assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Speed(rate)));
             }
@@ -1965,35 +1978,31 @@ mod tests {
             "volume 101",
             "volume 1.5",
         ] {
-            let mut panel = Palette::new(Playback::Video, false);
+            let mut panel = Palette::commands(Playback::Video, false, &[]);
             panel.handle(Event::Paste(command.into()));
-            assert!(panel.error.is_some() && panel.results.is_empty(), "{command}");
-            assert_eq!(panel.handle(key(KeyCode::Enter)), None);
+            assert_eq!(panel.handle(key(KeyCode::Enter)), None, "{command}");
             let mut search = Palette::search(Playback::Video, command);
             assert_eq!(search.handle(key(KeyCode::Enter)), Some(Action::Search(command.into())));
         }
         for playback in [Playback::Live, Playback::MiniLive] {
             for command in ["seek 30", "14:45", "+2", "speed 1.2"] {
-                assert!(playback_command(playback, command).is_err());
+                let mut panel = Palette::commands(playback, false, &[]);
+                panel.handle(Event::Paste(command.into()));
+                assert_eq!(panel.handle(key(KeyCode::Enter)), None, "{playback:?}: {command}");
             }
         }
-        let mut panel = Palette::new(Playback::Video, false);
+        let mut panel = Palette::commands(Playback::Video, false, &[]);
         panel.handle(Event::Paste("1:60".into()));
         panel.handle(key(KeyCode::Backspace));
-        assert!(panel.error.is_none());
         assert_eq!(
             panel.handle(key(KeyCode::Enter)),
             Some(Action::Seek { seconds: 66., relative: false })
         );
-        let share = "2026：视频 https://www.bilibili.com/video/BV1xx411c7mD?t=12";
-        panel.handle(ctrl('u'));
-        panel.handle(Event::Paste(share.into()));
-        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search(share.into())));
     }
 
     #[test]
     fn a_click_executes_the_precise_time_shown_in_the_preview() {
-        let mut panel = Palette::new(Playback::Mini, false);
+        let mut panel = Palette::commands(Playback::Mini, false, &[]);
         panel.handle(Event::Paste("seek -1:02.5".into()));
         let mut buffer = Buffer::empty(Rect::new(0, 0, 72, 9));
         panel.draw(buffer.area, &mut buffer, colors());
@@ -2016,26 +2025,17 @@ mod tests {
         panel.handle(key(KeyCode::Down));
         let mut buf = Buffer::empty(Rect::new(0, 0, 80, 20));
         panel.draw(buf.area, &mut buf, colors());
-        let column = panel
-            .footer
-            .iter()
-            .find(|(_, key, _)| *key == KeyCode::Char('f'))
-            .map(|(range, _, _)| range.start)
+        let footer_y = panel.bounds.bottom() - 1;
+        let column = (panel.bounds.x..panel.bounds.right().saturating_sub(5))
+            .find(|&x| {
+                "Ctrl+F"
+                    .char_indices()
+                    .all(|(i, ch)| buf[(x + i as u16, footer_y)].symbol().starts_with(ch))
+            })
             .unwrap_or_default();
-        let click = mouse(MouseEventKind::Down(MouseButton::Left), column, panel.bounds.bottom() - 1);
+        assert!(column > 0);
+        let click = mouse(MouseEventKind::Down(MouseButton::Left), column, footer_y);
         assert_eq!(panel.handle(click), Some(Action::FullSearch(" 新词 ".into())));
-        for mode in [
-            Playback::Idle,
-            Playback::Video,
-            Playback::Live,
-            Playback::Mini,
-            Playback::MiniLive,
-        ] {
-            let can_locate = commands(mode, &[])
-                .iter()
-                .any(|row| row.3 == Action::Navigate("locate"));
-            assert_eq!(can_locate, mode == Playback::Video);
-        }
     }
 
     #[test]
@@ -2097,7 +2097,7 @@ mod tests {
             serde_json::json!({"search":"BV1knSMzvEic"})
         );
         assert_eq!(
-            Palette::new(Playback::Idle, false).search_request("rust", false),
+            Palette::commands(Playback::Idle, false, &[]).search_request("rust", false),
             serde_json::json!({"search":"rust"})
         );
     }
@@ -2167,28 +2167,15 @@ mod tests {
     }
 
     #[test]
-    fn quick_search_and_corner_actions_are_dispatched_to_the_host() {
-        let mut panel = Palette::new(Playback::Idle, false);
-        assert_eq!(panel.hint_term(), None);
-        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search(String::new())));
-        for mode in [Playback::Mini, Playback::MiniLive] {
-            let mut panel = Palette::commands(mode, true, &[]);
-            assert!(panel.results.iter().any(|r| r.2.contains("Ctrl+P")));
-            panel.handle(Event::Paste("corner".into()));
-            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Navigate("miniCorner")));
-        }
-    }
-
-    #[test]
     fn command_and_help_palettes_accept_direct_typing_and_chinese_mini_synonyms() {
         let mut panel = Palette::commands(Playback::Idle, false, &[]);
         panel.handle(ctrl('n'));
-        assert_eq!(panel.selected, 1);
+        assert_eq!(panel.hover_state().0, 1);
         panel.handle(ctrl('p'));
-        assert_eq!(panel.selected, 0);
+        assert_eq!(panel.hover_state().0, 0);
         panel.handle(key(KeyCode::Char('j')));
-        assert_eq!(panel.line.text, "j");
-        assert_eq!(panel.selected, 0);
+        assert_eq!(panel.hover_state().0, 0);
+        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search("j".into())));
         assert_eq!(panel.handle(key(KeyCode::Esc)), Some(Action::Dismiss));
 
         for (query, expected) in [(":quit", Action::Quit), (":home", Action::Navigate("home"))] {
@@ -2198,9 +2185,6 @@ mod tests {
             }
             assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected), "{query}");
         }
-
-        let help = Palette::commands(Playback::Idle, true, &[]);
-        assert!(help.results.iter().any(|r| r.3 == Action::Quit && r.2 == "q / Ctrl+C"));
 
         for mode in [Playback::Mini, Playback::MiniLive] {
             for synonym in ["迷你", "小窗", "浮窗", "画中画"] {
@@ -2212,8 +2196,6 @@ mod tests {
                     "{synonym}"
                 );
             }
-            let reading = Palette::commands(mode, false, &[]).with_reading(true);
-            assert!(reading.commands.iter().any(|r| r.3 == Action::Key("sort")));
         }
     }
 
@@ -2244,22 +2226,29 @@ mod tests {
 
     #[test]
     fn resize_commands_are_specific_to_a_mini_player() {
+        let actions = [
+            ("corner", "miniCorner"),
+            ("larger", "miniLarger"),
+            ("smaller", "miniSmaller"),
+            ("autosize", "miniAuto"),
+        ];
         for playback in [Playback::Mini, Playback::MiniLive] {
-            for (alias, destination) in [
-                ("larger", "miniLarger"),
-                ("smaller", "miniSmaller"),
-                ("autosize", "miniAuto"),
-            ] {
+            for (alias, destination) in actions {
                 let mut panel = Palette::commands(playback, false, &[]);
                 panel.handle(Event::Paste(alias.into()));
                 assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Navigate(destination)));
             }
         }
         for playback in [Playback::Video, Playback::Live, Playback::Idle] {
-            assert!(!commands(playback, &[]).iter().any(|row| matches!(
-                row.3,
-                Action::Navigate("miniLarger" | "miniSmaller" | "miniAuto")
-            )));
+            for (alias, _) in actions {
+                let mut panel = Palette::commands(playback, false, &[]);
+                panel.handle(Event::Paste(alias.into()));
+                assert_eq!(
+                    panel.handle(key(KeyCode::Enter)),
+                    Some(Action::Search(alias.into())),
+                    "{playback:?}: {alias}"
+                );
+            }
         }
     }
 
@@ -2301,18 +2290,30 @@ mod tests {
             copy: true,
             later: Some(false),
         };
-        let menu = Palette::commands(Playback::Idle, false, &[]).with_card(Some(&card));
-        for (key, action) in [('i', "preview"), ('u', "author"), ('y', "copy"), ('v', "add")] {
+        for (shortcut, alias, action) in [
+            ('i', "preview", "preview"),
+            ('u', "author", "author"),
+            ('y', "yank", "copy"),
+            ('v', "watch", "add"),
+        ] {
             let expected = Action::Card(action, "first".into());
-            assert!(menu.commands.iter().any(|item| item.3 == expected));
-            assert_eq!(card.shortcut(key), Some(expected));
+            let mut panel =
+                Palette::commands_for(CommandContext { card: Some(&card), ..context(Playback::Idle) });
+            panel.handle(Event::Paste(alias.into()));
+            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected.clone()), "{alias}");
+            assert_eq!(card.shortcut(shortcut), Some(expected));
         }
         card.id = "second".into();
         card.creator = false;
         card.preview = false;
         assert!(card.shortcut('i').is_none());
         card.later = Some(true);
-        assert_eq!(card.shortcut('v'), Some(Action::Card("remove", "second".into())));
+        let expected_remove = Action::Card("remove", "second".into());
+        assert_eq!(card.shortcut('v'), Some(expected_remove.clone()));
+        let mut panel =
+            Palette::commands_for(CommandContext { card: Some(&card), ..context(Playback::Idle) });
+        panel.handle(Event::Paste("unwatch".into()));
+        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected_remove));
         assert!(card.shortcut('u').is_none());
         card.later = None;
         assert!(card.shortcut('v').is_none());
@@ -2342,17 +2343,17 @@ mod tests {
         let mut panel = Palette::search(Playback::Mini, "甲乙");
         panel.handle(key(KeyCode::Left));
         panel.handle(key(KeyCode::Char('中')));
-        assert_eq!(panel.line.text, "甲中乙");
+        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search("甲中乙".into())));
         let mut panel = Palette::search(Playback::Mini, "甲乙");
         let mut buf = Buffer::empty(Rect::new(0, 0, 28, 5));
         panel.draw(buf.area, &mut buf, colors());
         let area = panel.bounds;
         panel.handle(mouse(MouseEventKind::Down(MouseButton::Left), area.x + 5, area.y + 1));
         panel.handle(Event::Paste("👩‍💻".into()));
-        assert_eq!(panel.line.text, "甲👩‍💻乙");
+        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search("甲👩‍💻乙".into())));
         let mut panel = Palette::search(Playback::Mini, "甲乙");
         panel.handle(key(KeyCode::Delete));
-        assert!(panel.line.text.is_empty());
+        assert_eq!(panel.hint_term(), Some(""));
         assert_eq!(panel.handle(key(KeyCode::Enter)), None);
     }
 
@@ -2371,7 +2372,7 @@ mod tests {
                     continue;
                 }
                 assert!(!alias.is_empty());
-                let mut panel = Palette::new(mode, false);
+                let mut panel = Palette::commands(mode, false, &[]);
                 for ch in format!(":{alias}").chars() {
                     panel.handle(key(KeyCode::Char(ch)));
                 }
@@ -2382,7 +2383,7 @@ mod tests {
 
     #[test]
     fn hover_and_footer_click_act_on_the_same_visible_command() {
-        let mut panel = Palette::new(Playback::Idle, false);
+        let mut panel = Palette::commands(Playback::Idle, false, &[]);
         let mut buf = Buffer::empty(Rect::new(0, 0, 90, 24));
         panel.draw(buf.area, &mut buf, colors());
         let region = panel.bounds;
@@ -2396,7 +2397,7 @@ mod tests {
 
     #[test]
     fn editing_search_preserves_pasted_graphemes_and_vim_letters() {
-        let mut panel = Palette::new(Playback::Idle, true);
+        let mut panel = Palette::search(Playback::Idle, "");
         panel.handle(Event::Paste("  中文👩‍💻猫\n".into()));
         panel.handle(key(KeyCode::Left));
         panel.handle(key(KeyCode::Backspace));
@@ -2407,21 +2408,11 @@ mod tests {
     }
 
     #[test]
-    fn pasted_links_keep_their_timestamp_and_bypass_fuzzy_actions() {
-        let mut panel = Palette::new(Playback::Video, false);
-        let url = "https://www.bilibili.com/video/BV1xx411c7mD?t=240";
-        panel.handle(Event::Paste(url.into()));
-        assert_eq!(panel.results.len(), 1);
-        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Search(url.into())));
-    }
-
-    #[test]
     fn help_searches_key_names_and_activates_the_same_shortcuts() {
-        let mut panel = Palette::new(Playback::Idle, false);
+        let mut panel = Palette::commands(Playback::Idle, false, &[]);
         panel.handle(Event::Paste("help".into()));
         assert_eq!(panel.handle(key(KeyCode::Enter)), None);
-        assert!(panel.mode == Mode::Help);
-        assert_eq!(panel.results[0].3, Action::Key("left"));
+        assert_eq!(panel.handle(key(KeyCode::Enter)), Some(Action::Key("left")));
         panel.handle(Event::Paste("Ctrl+D".into()));
         assert_eq!(
             panel.handle(key(KeyCode::Enter)),
@@ -2454,40 +2445,36 @@ mod tests {
     }
 
     #[test]
-    fn explicit_commands_take_priority_over_fuzzy_playback_matches() {
-        for (query, expected) in [
-            ("q", Action::Quit),
-            ("open BV1xx411c7mD", Action::Search("BV1xx411c7mD".into())),
-            ("search  终端  视频", Action::Search("终端  视频".into())),
+    fn command_submission_respects_explicit_actions_links_and_playback_context() {
+        let url = "https://www.bilibili.com/video/BV1xx411c7mD?t=240";
+        let share = "2026：视频 https://www.bilibili.com/video/BV1xx411c7mD?t=12";
+        for (mode, query, expected) in [
+            (Playback::Video, "q", Action::Quit),
+            (Playback::Video, "open BV1xx411c7mD", Action::Search("BV1xx411c7mD".into())),
+            (Playback::Video, "OPEN BV1xx411c7mD", Action::Search("BV1xx411c7mD".into())),
+            (Playback::Video, "search  终端  视频", Action::Search("终端  视频".into())),
+            (Playback::Video, "Search  终端  视频", Action::Search("终端  视频".into())),
+            (Playback::Video, url, Action::Search(url.into())),
+            (Playback::Video, share, Action::Search(share.into())),
+            (Playback::Video, "QLTY", Action::Shortcut("shift-q")),
+            (Playback::Idle, "QLTY", Action::Search("QLTY".into())),
+            (Playback::Video, "locate", Action::Navigate("locate")),
+            (Playback::Idle, "locate", Action::Search("locate".into())),
+            (Playback::Live, "locate", Action::Search("locate".into())),
+            (Playback::Mini, "locate", Action::Search("locate".into())),
+            (Playback::MiniLive, "locate", Action::Search("locate".into())),
+            (Playback::Gallery, "previous", Action::Key("pageUp")),
+            (Playback::Gallery, "next", Action::Key("pageDown")),
         ] {
-            let mut panel = Palette::new(Playback::Video, false);
+            let mut panel = Palette::commands(mode, false, &[]);
             panel.handle(Event::Paste(query.into()));
-            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected));
+            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected), "{mode:?}: {query}");
         }
-    }
-
-    #[test]
-    fn playback_commands_only_match_during_playback() {
-        for (playing, expected) in [
-            (Playback::Video, Action::Shortcut("shift-q")),
-            (Playback::Idle, Action::Search("QLTY".into())),
-        ] {
-            let mut panel = Palette::new(playing, false);
-            panel.handle(Event::Paste("QLTY".into()));
-            assert_eq!(panel.handle(key(KeyCode::Enter)), Some(expected));
-        }
-    }
-
-    #[test]
-    fn gallery_page_keys_do_not_control_background_media() {
-        let rows = commands(Playback::Gallery, &[]);
-        assert!(rows.iter().any(|row| row.2 == "[" && row.3 == Action::Key("pageUp")));
-        assert!(rows.iter().any(|row| row.2 == "]" && row.3 == Action::Key("pageDown")));
     }
 
     #[test]
     fn hidden_commands_wait_for_a_visible_selection() {
-        let mut panel = Palette::new(Playback::Idle, false);
+        let mut panel = Palette::commands(Playback::Idle, false, &[]);
         panel.handle(Event::Paste("quit".into()));
         for (w, h) in [(0, 0), (1, 1), (11, 6), (70, 3)] {
             let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
@@ -2585,7 +2572,7 @@ mod tests {
 
     #[test]
     fn clicking_in_scrolled_wide_text_uses_terminal_columns() {
-        let mut panel = Palette::new(Playback::Idle, true);
+        let mut panel = Palette::search(Playback::Idle, "");
         let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
         panel.handle(Event::Paste("一二三四五六七八九".into()));
         panel.draw(buf.area, &mut buf, colors());
@@ -2672,5 +2659,126 @@ mod tests {
             panel.handle(ctrl('u'));
         }
         assert_eq!(panel.selected, 0);
+    }
+
+    #[test]
+    fn command_categories_match_each_playback_mode() {
+        let find_category = |rows: &[Command], action: Action, playback: Playback| {
+            rows.iter()
+                .find(|row| row.3 == action)
+                .map(|row| category(row, playback))
+        };
+
+        for mode in [
+            Playback::Idle,
+            Playback::Video,
+            Playback::Live,
+            Playback::Mini,
+            Playback::MiniLive,
+            Playback::Gallery,
+            Playback::Reading,
+        ] {
+            let rows = commands(mode, &[]);
+            for (action, expected) in [
+                (Action::Press(KeyCode::Char('d'), KeyModifiers::CONTROL), "页面"),
+                (Action::Press(KeyCode::Char('u'), KeyModifiers::CONTROL), "页面"),
+            ] {
+                assert_eq!(find_category(&rows, action, mode), Some(expected), "{mode:?}");
+            }
+            if mode != Playback::Gallery {
+                for action in [
+                    Action::Press(KeyCode::Tab, KeyModifiers::NONE),
+                    Action::Press(KeyCode::BackTab, KeyModifiers::SHIFT),
+                ] {
+                    assert_eq!(find_category(&rows, action, mode), Some("导航"), "{mode:?}");
+                }
+            }
+        }
+
+        for (mode, action, expected) in [
+            (Playback::Reading, Action::Key("sort"), "页面"),
+            (Playback::Reading, Action::Key("menu"), "页面"),
+            (
+                Playback::File { subtitles: true },
+                Action::Press(KeyCode::Char(' '), KeyModifiers::NONE),
+                "播放",
+            ),
+            (Playback::File { subtitles: true }, Action::Key("help"), "应用"),
+            (Playback::File { subtitles: true }, Action::Quit, "应用"),
+            (Playback::Video, STORYBOARD, "播放"),
+            (Playback::Video, Action::Key("menu"), "播放"),
+            (Playback::Video, Action::Key("forward"), "播放"),
+            (Playback::Video, Action::Key("rewind"), "播放"),
+            (Playback::Video, Action::Navigate("locate"), "搜索"),
+            (Playback::Video, Action::Navigate("screenshot"), "播放"),
+            (Playback::Live, Action::Key("toggle"), "播放"),
+            (Playback::Live, Action::Key("menu"), "播放"),
+            (Playback::Live, Action::Key("forward"), "导航"),
+            (Playback::Live, Action::Key("rewind"), "导航"),
+            (Playback::Gallery, Action::Key("pageUp"), "图片"),
+            (Playback::Gallery, Action::Key("+"), "图片"),
+            (Playback::Gallery, Action::Key("ok"), "图片"),
+            (Playback::Preview, Action::Key("toggle"), "速览"),
+            (Playback::Preview, Action::Navigate("back"), "导航"),
+            (Playback::HistoryBatch, Action::Key("menu"), "历史"),
+            (Playback::HistoryBatch, Action::Navigate("back"), "导航"),
+        ] {
+            let rows = commands(mode, &[]);
+            assert_eq!(find_category(&rows, action, mode), Some(expected), "{mode:?}");
+        }
+
+        let video = commands(Playback::Video, &[]);
+        assert_eq!(
+            video
+                .iter()
+                .find(|row| row.1 == "like")
+                .map(|row| category(row, Playback::Video)),
+            Some("互动")
+        );
+
+        let reading = commands(Playback::Reading, &[]);
+        assert!(reading.iter().all(|row| category(row, Playback::Reading) != "播放"));
+        let mut reading_panel = Palette::commands(Playback::Reading, false, &[]);
+        reading_panel.handle(Event::Paste("页面".into()));
+        assert!(reading_panel.results.iter().any(|row| row.3 == Action::Key("sort")));
+        assert!(
+            reading_panel
+                .results
+                .iter()
+                .any(|row| row.3 == Action::Press(KeyCode::Char('d'), KeyModifiers::CONTROL))
+        );
+
+        for mode in [Playback::Mini, Playback::MiniLive] {
+            let mini_reading = Palette::commands_for(CommandContext { reading: true, ..context(mode) });
+            assert_eq!(find_category(&mini_reading.commands, Action::Key("sort"), mode), Some("页面"));
+            assert_eq!(
+                find_category(&mini_reading.commands, Action::Navigate("mini"), mode),
+                Some("播放")
+            );
+        }
+
+        let card = Card {
+            id: "1".into(),
+            copy: true,
+            creator: true,
+            preview: true,
+            later: Some(false),
+        };
+        let idle = Palette::commands_for(CommandContext {
+            card: Some(&card),
+            find: true,
+            finding: true,
+            ..context(Playback::Idle)
+        });
+        for (action, expected) in [
+            (Action::Key("menu"), "页面"),
+            (Action::Card("copy", "1".into()), "卡片"),
+            (Action::Find(String::new()), "搜索"),
+            (Action::RepeatFind(false), "搜索"),
+            (Action::Navigate("jump"), "导航"),
+        ] {
+            assert_eq!(find_category(&idle.commands, action, Playback::Idle), Some(expected));
+        }
+        assert!(idle.commands.iter().all(|row| category(row, Playback::Idle) != "播放"));
     }
 }

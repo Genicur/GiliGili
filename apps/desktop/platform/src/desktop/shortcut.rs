@@ -24,6 +24,10 @@ use windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION;
 
 use crate::APP_NAME;
 
+pub fn available() -> bool {
+    crate::package::portable_root().is_none()
+}
+
 pub fn present() -> io::Result<bool> {
     let _apartment = crate::ComApartment::enter(COINIT_APARTMENTTHREADED)?;
     let path = shortcut_path()?;
@@ -31,6 +35,9 @@ pub fn present() -> io::Result<bool> {
 }
 
 pub fn set_present(present: bool) -> io::Result<bool> {
+    if !available() {
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "便携版不修改桌面图标。"));
+    }
     let _apartment = crate::ComApartment::enter(COINIT_APARTMENTTHREADED)?;
     let path = shortcut_path()?;
     let directory = path.parent().ok_or_else(|| io::Error::other("找不到当前用户的桌面"))?;

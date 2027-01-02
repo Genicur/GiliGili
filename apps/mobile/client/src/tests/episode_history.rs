@@ -72,14 +72,27 @@ fn episode_history_refreshes_the_link_and_removal_key_after_playback() -> Result
                 String::new(),
             )
         };
-        let guest = catalog::load_history(&client, route(true), None, None).await?;
+        let guest = catalog::load_history_with_mode(
+            &client,
+            route(true),
+            None,
+            None,
+            app_core::snapshots::SnapshotLoad::Open,
+        )
+        .await?;
         assert_eq!(guest.identity, Some(app_core::accounts::Identity::Guest));
         assert!(guest.history.is_none());
         assert_eq!(guest.page.items[0].target, target(Duration::ZERO));
         assert!(
-            catalog::load_history(&client, route(false), None, None)
-                .await
-                .is_err_and(|e| e.needs_sign_in())
+            catalog::load_history_with_mode(
+                &client,
+                route(false),
+                None,
+                None,
+                app_core::snapshots::SnapshotLoad::Open,
+            )
+            .await
+            .is_err_and(|e| e.needs_sign_in())
         );
         let mut changes =
             catalog::history_changes(&client, identity, String::new(), newest, 40).await?;

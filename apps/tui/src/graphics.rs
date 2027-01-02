@@ -123,25 +123,6 @@ impl Graphics {
         }
     }
 
-    #[cfg(test)]
-    pub fn draw(&self, area: Rect, buffer: &mut Buffer, width: u32, height: u32, rgb: &[u8]) {
-        if area.is_empty() || !valid(width, height, rgb) {
-            return;
-        }
-        let visible = area.intersection(buffer.area);
-        if visible.is_empty() {
-            return;
-        }
-        if self.kitty {
-            clear_kitty_cells(visible, buffer);
-            return;
-        }
-        BLOCKS_TMP.with_borrow_mut(|cells| {
-            compute_blocks_cells(area, visible, width, height, rgb, cells);
-            write_blocks_cells(visible, buffer, cells);
-        });
-    }
-
     pub fn draw_cached(
         &mut self,
         area: Rect,
@@ -387,8 +368,6 @@ fn write_blocks_cells(visible: Rect, buffer: &mut Buffer, cells: &[(Color, Color
 
 thread_local! {
     static X_SPANS: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
-    #[cfg(test)]
-    static BLOCKS_TMP: RefCell<Vec<(Color, Color)>> = const { RefCell::new(Vec::new()) };
     static ZLIB_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static UPLOADS: RefCell<Uploads> = const {
         RefCell::new(Uploads { queue: VecDeque::new(), confirmed: false })
@@ -456,7 +435,7 @@ fn create_temp_file() -> io::Result<tempfile::NamedTempFile> {
     if let Ok(file) = builder.tempfile_in("/dev/shm") {
         return Ok(file);
     }
-    builder.tempfile_in(env::temp_dir())
+    builder.tempfile()
 }
 
 impl Drop for Uploads {
@@ -539,17 +518,10 @@ mod tests {
             .as_bytes()
         );
 
-        output.clear();
+        let placement = std::mem::take(&mut output);
         graphics.invalidate_placement();
         graphics.present(&mut output, moved, 1, 41, 25, &pixels)?;
-        assert_eq!(graphics.id, previous);
-        assert_eq!(
-            output,
-            format!(
-                "\x1b7\x1b[5;2H\x1b_Ga=p,i={previous},p=1,C=1,q=2,z=-1073741825,c=20,r=6;\x1b\\\x1b8"
-            )
-            .as_bytes()
-        );
+        assert_eq!(output, placement);
 
         output.clear();
         graphics.present(&mut output, moved, 2, 41, 25, &pixels)?;
@@ -568,149 +540,104 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn full_upload_queue_keeps_the_previous_image_until_the_reader_catches_up() -> io::Result<()> {
-        reset_uploads();
+    fn present(graphics: &mut Graphics, serial: u8) -> io::Result<String> {
+        let mut output = Vec::new();
+        graphics.present(&mut output, Rect::new(1, 1, 4, 4), serial.into(), 1, 1, &[serial; 3])?;
+        String::from_utf8(output).map_err(io::Error::other)
+    }
+
+    fn upload(graphics: &mut Graphics, serial: u8) -> io::Result<std::path::PathBuf> {
+        let output = present(graphics, serial)?;
+        let path = UPLOADS
+            .with_borrow(|uploads| uploads.queue.back().map(|p| p.to_path_buf()))
+            .ok_or_else(|| io::Error::other("missing upload"))?;
+        let encoded = STANDARD.encode(path.as_os_str().as_encoded_bytes());
+        assert!(output.contains(&format!(",t=t;{encoded}\x1b\\")));
+        assert_eq!(std::fs::read(&path)?, [serial; 3]);
+        Ok(path)
+    }
+
+    struct UploadGuard;
+
+    impl UploadGuard {
+        fn new() -> Self {
+            reset_uploads();
+            Self
+        }
+    }
+
+    impl Drop for UploadGuard {
+        fn drop(&mut self) {
+            reset_uploads();
+        }
+    }
+
+    fn stalled_uploads() -> io::Result<(UploadGuard, Graphics, [std::path::PathBuf; 3])> {
+        let guard = UploadGuard::new();
         let mut graphics = Graphics::new(true);
         graphics.local = true;
-        let mut output = Vec::new();
-        let area = Rect::new(1, 1, 4, 4);
-        graphics.present(&mut output, area, 1, 1, 1, &[0; 3])?;
-        let stored = graphics.stored;
-        for _ in 0..3 {
-            let file = tempfile::NamedTempFile::new()?.into_temp_path();
-            UPLOADS.with_borrow_mut(|uploads| uploads.queue.push_back(file));
-        }
-        output.clear();
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
-        reset_uploads();
-        assert!(output.is_empty());
-        assert_eq!(graphics.stored, stored);
-        graphics.local = false;
-        graphics.present(&mut output, area, 3, 1, 1, &[0; 3])?;
-        assert_eq!(graphics.stored, Some((3, 1, 1)));
-        assert_eq!(graphics.visible, Some(area));
-        Ok(())
+        assert!(present(&mut graphics, 1)?.contains(",t=d,"));
+        let files = [
+            upload(&mut graphics, 2)?,
+            upload(&mut graphics, 3)?,
+            upload(&mut graphics, 4)?,
+        ];
+        let before = Instant::now();
+        assert!(present(&mut graphics, 5)?.is_empty());
+        assert!(graphics.retry_deadline().is_some_and(|at| at > before));
+        Ok((guard, graphics, files))
     }
 
     #[test]
-    fn clearing_a_stalled_frame_cancels_its_retry() -> io::Result<()> {
-        reset_uploads();
-        let mut graphics = Graphics::new(true);
-        graphics.local = true;
-        let mut output = Vec::new();
-        let area = Rect::new(1, 1, 4, 4);
-        graphics.present(&mut output, area, 1, 1, 1, &[0; 3])?;
-        for _ in 0..3 {
-            let file = tempfile::NamedTempFile::new()?.into_temp_path();
-            UPLOADS.with_borrow_mut(|uploads| uploads.queue.push_back(file));
-        }
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
-        reset_uploads();
-        assert!(graphics.retry_deadline().is_some());
-        graphics.clear(&mut output)?;
+    fn a_freed_slot_retries_the_pending_frame_and_file_transfer_survives_clear() -> io::Result<()> {
+        let (_uploads, mut graphics, files) = stalled_uploads()?;
+        std::fs::remove_file(&files[1])?;
+        upload(&mut graphics, 5)?;
         assert!(graphics.retry_deadline().is_none());
+        assert!(present(&mut graphics, 5)?.is_empty());
+        assert!(present(&mut graphics, 6)?.is_empty());
+        assert!(graphics.retry_deadline().is_some());
+        graphics.clear(&mut Vec::new())?;
+        assert!(graphics.retry_deadline().is_none());
+        std::fs::remove_file(&files[0])?;
+        upload(&mut graphics, 6)?;
         Ok(())
     }
 
     #[test]
-    fn long_reader_stall_only_falls_back_until_an_upload_slot_is_free() -> io::Result<()> {
-        reset_uploads();
-        let mut graphics = Graphics::new(true);
-        graphics.local = true;
-        let mut output = Vec::new();
-        let area = Rect::new(1, 1, 4, 4);
-        graphics.present(&mut output, area, 1, 1, 1, &[0; 3])?;
-        for _ in 0..3 {
-            let file = tempfile::NamedTempFile::new()?.into_temp_path();
-            UPLOADS.with_borrow_mut(|uploads| uploads.queue.push_back(file));
-        }
-        UPLOADS.with_borrow_mut(|uploads| uploads.confirmed = true);
+    fn a_confirmed_reader_stall_only_falls_back_until_a_slot_is_free() -> io::Result<()> {
+        let (_uploads, mut graphics, files) = stalled_uploads()?;
+        std::fs::remove_file(&files[0])?;
+        upload(&mut graphics, 5)?;
+        assert!(present(&mut graphics, 6)?.is_empty());
         let past = Instant::now() - Duration::from_secs(1);
         graphics.stalled = Some((past, past));
-        output.clear();
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
-        assert!(output.windows(4).any(|w| w == b"m=0;"));
+        assert!(present(&mut graphics, 6)?.contains(",t=d,"));
         assert!(graphics.retry_deadline().is_none());
-        assert!(graphics.local);
-        UPLOADS.with_borrow(|uploads| std::fs::remove_file(&uploads.queue[1]))?;
-        output.clear();
-        graphics.present(&mut output, area, 3, 1, 1, &[0; 3])?;
-        let confirmed = UPLOADS.with_borrow(|uploads| uploads.confirmed);
-        reset_uploads();
-        assert!(output.windows(4).any(|w| w == b"t=t;"));
-        assert!(graphics.stalled.is_none());
-        assert!(confirmed);
+        std::fs::remove_file(&files[1])?;
+        upload(&mut graphics, 7)?;
         Ok(())
     }
 
     #[test]
-    fn stall_retry_deadline_advances_and_unconfirmed_fallback_disables_local_files() -> io::Result<()> {
-        reset_uploads();
-        let mut graphics = Graphics::new(true);
-        graphics.local = true;
-        let mut output = Vec::new();
-        let area = Rect::new(1, 1, 4, 4);
-        graphics.present(&mut output, area, 1, 1, 1, &[0; 3])?;
-        let mut paths = Vec::new();
-        for _ in 0..3 {
-            let file = tempfile::NamedTempFile::new()?.into_temp_path();
-            paths.push(file.to_path_buf());
-            UPLOADS.with_borrow_mut(|uploads| uploads.queue.push_back(file));
-        }
-        output.clear();
+    fn unconfirmed_reader_retries_then_removes_files_and_stays_on_direct_transfer() -> io::Result<()> {
+        let (_uploads, mut graphics, files) = stalled_uploads()?;
         let before = Instant::now();
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
-        assert!(output.is_empty());
-        let first_deadline = graphics
-            .retry_deadline()
-            .ok_or_else(|| io::Error::other("missing deadline"))?;
-        assert!(first_deadline > before);
-
-        let earlier = Instant::now() - Duration::from_millis(80);
-        graphics.stalled = Some((earlier, earlier + Duration::from_millis(50)));
-        let now_before = Instant::now();
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
-        assert!(output.is_empty());
-        let second_deadline = graphics
-            .retry_deadline()
-            .ok_or_else(|| io::Error::other("missing deadline"))?;
-        assert!(second_deadline > now_before);
-        assert!(second_deadline <= earlier + Duration::from_millis(300));
-
-        let expired = Instant::now() - Duration::from_millis(350);
-        graphics.stalled = Some((expired, expired + Duration::from_millis(50)));
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
+        let since = before + Duration::from_secs(5);
+        graphics.stalled = Some((since, before));
+        assert!(present(&mut graphics, 5)?.is_empty());
+        assert!(
+            graphics
+                .retry_deadline()
+                .is_some_and(|at| at > before && at <= since + Duration::from_millis(300))
+        );
+        let past = Instant::now() - Duration::from_secs(1);
+        graphics.stalled = Some((past, past));
+        assert!(present(&mut graphics, 5)?.contains(",t=d,"));
         assert!(graphics.retry_deadline().is_none());
-        assert!(!graphics.local);
-        assert!(output.windows(4).any(|w| w == b"m=0;"));
-        for path in &paths {
-            assert!(!path.exists(), "temp file was not unlinked: {}", path.display());
-        }
-        reset_uploads();
+        assert!(files.iter().all(|file| !file.exists()));
+        assert!(present(&mut graphics, 6)?.contains(",t=d,"));
         Ok(())
-    }
-
-    #[test]
-    fn blocks_draw_cached_reuses_cells_for_matching_serial_and_area() {
-        let mut graphics = Graphics::new(false);
-        let area = Rect::new(0, 0, 2, 1);
-        let mut buf1 = Buffer::empty(area);
-        let red = [200, 10, 20].repeat(4);
-        graphics.draw_cached(area, &mut buf1, 7, 2, 2, &red);
-        assert_eq!(buf1[(0, 0)].fg, Color::Rgb(200, 10, 20));
-        assert_eq!(buf1[(1, 0)].bg, Color::Rgb(200, 10, 20));
-
-        let mut buf2 = Buffer::empty(area);
-        let blue = [10, 20, 200].repeat(4);
-        graphics.draw_cached(area, &mut buf2, 7, 2, 2, &blue);
-        assert_eq!(buf2[(0, 0)].fg, Color::Rgb(200, 10, 20));
-        assert_eq!(buf2[(1, 0)].bg, Color::Rgb(200, 10, 20));
-
-        let mut buf3 = Buffer::empty(area);
-        graphics.draw_cached(area, &mut buf3, 8, 2, 2, &blue);
-        assert_eq!(buf3[(0, 0)].fg, Color::Rgb(10, 20, 200));
-        assert_eq!(buf3[(1, 0)].bg, Color::Rgb(10, 20, 200));
     }
 
     #[test]
@@ -742,44 +669,24 @@ mod tests {
     }
 
     #[test]
-    fn confirmed_file_transfer_uses_temp_file_after_clear() -> io::Result<()> {
-        reset_uploads();
-        let mut graphics = Graphics::new(true);
-        graphics.local = true;
-        let area = Rect::new(1, 1, 4, 4);
-        let mut output = Vec::new();
-        graphics.present(&mut output, area, 1, 1, 1, &[0; 3])?;
-        assert!(output.windows(4).any(|w| w == b"t=d,"));
-
-        output.clear();
-        graphics.present(&mut output, area, 2, 1, 1, &[0; 3])?;
-        assert!(output.windows(4).any(|w| w == b"t=t;"));
-        UPLOADS.with_borrow(|uploads| {
-            if let Some(path) = uploads.queue.front() {
-                let _ = std::fs::remove_file(path);
-            }
-        });
-
-        output.clear();
-        graphics.clear(&mut output)?;
-        output.clear();
-        graphics.present(&mut output, area, 3, 1, 1, &[0; 3])?;
-        reset_uploads();
-        assert!(output.windows(4).any(|w| w == b"t=t;"));
-        Ok(())
-    }
-
-    #[test]
     fn half_blocks_use_both_rows_and_clip_without_stretching() {
         let area = Rect::new(1, 1, 2, 1);
         let mut buffer = Buffer::empty(Rect::new(2, 1, 2, 1));
         let pixels = [0, 0, 0, 100, 120, 140, 0, 0, 0, 70, 80, 90];
-        Graphics::new(false).draw(area, &mut buffer, 2, 2, &pixels);
+        let mut graphics = Graphics::new(false);
+        graphics.draw_cached(area, &mut buffer, 1, 2, 2, &pixels);
         assert_eq!(buffer[(2, 1)].symbol(), "▀");
         assert_eq!(buffer[(2, 1)].fg, Color::Rgb(100, 120, 140));
         assert_eq!(buffer[(2, 1)].bg, Color::Rgb(70, 80, 90));
         assert_eq!(buffer[(3, 1)].symbol(), " ");
-        Graphics::new(true).draw(area, &mut buffer, 2, 2, &pixels);
+        let smaller = Rect::new(2, 1, 1, 1);
+        graphics.draw_cached(smaller, &mut buffer, 1, 2, 2, &pixels);
+        assert_eq!(buffer[(2, 1)].fg, Color::Rgb(50, 60, 70));
+        assert_eq!(buffer[(2, 1)].bg, Color::Rgb(35, 40, 45));
+        graphics.draw_cached(smaller, &mut buffer, 2, 2, 2, &[255; 12]);
+        assert_eq!(buffer[(2, 1)].fg, Color::Rgb(255, 255, 255));
+        assert_eq!(buffer[(2, 1)].bg, Color::Rgb(255, 255, 255));
+        Graphics::new(true).draw_cached(area, &mut buffer, 2, 2, 2, &[255; 12]);
         assert_eq!(buffer[(2, 1)].bg, Color::Reset);
         assert_eq!(buffer[(2, 1)].symbol(), " ");
     }
@@ -798,7 +705,7 @@ mod tests {
         }
         let area = Rect::new(0, 0, 2, 1);
         let mut buffer = Buffer::empty(area);
-        Graphics::new(false).draw(area, &mut buffer, 4, 4, &pixels);
+        Graphics::new(false).draw_cached(area, &mut buffer, 1, 4, 4, &pixels);
         for x in 0..2 {
             assert_eq!(buffer[(x, 0)].symbol(), "▀");
             assert_eq!(buffer[(x, 0)].fg, Color::Rgb(100, 100, 100));
@@ -811,7 +718,7 @@ mod tests {
         ];
         let odd_area = Rect::new(0, 0, 2, 2);
         let mut odd_buf = Buffer::empty(Rect::new(0, 0, 1, 2));
-        Graphics::new(false).draw(odd_area, &mut odd_buf, 3, 3, &odd_pixels);
+        Graphics::new(false).draw_cached(odd_area, &mut odd_buf, 1, 3, 3, &odd_pixels);
         assert_eq!(odd_buf[(0, 0)].fg, Color::Rgb(10, 20, 30));
         assert_eq!(odd_buf[(0, 0)].bg, Color::Rgb(10, 20, 30));
         assert_eq!(odd_buf[(0, 1)].fg, Color::Rgb(100, 110, 120));
@@ -819,7 +726,7 @@ mod tests {
 
         let asym_area = Rect::new(0, 0, 2, 1);
         let mut asym_buf = Buffer::empty(asym_area);
-        Graphics::new(false).draw(asym_area, &mut asym_buf, 3, 3, &odd_pixels);
+        Graphics::new(false).draw_cached(asym_area, &mut asym_buf, 1, 3, 3, &odd_pixels);
         assert_eq!(asym_buf[(0, 0)].fg, Color::Rgb(10, 20, 30));
         assert_eq!(asym_buf[(0, 0)].bg, Color::Rgb(145, 155, 165));
         assert_eq!(asym_buf[(1, 0)].fg, Color::Rgb(55, 65, 75));

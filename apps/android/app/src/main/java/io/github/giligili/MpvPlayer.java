@@ -56,6 +56,7 @@ import org.json.JSONObject;
 final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback, TextureView.SurfaceTextureListener {
     private static native long open(Surface surface, String request);
     private static native void control(long handle, int command, long value);
+    private static native float audioLevel(long handle, boolean enabled);
     private static native String poll(long handle, long[] state);
 
     private static final int CLOSE = 0, PAUSE = 1, SEEK = 2, RATE = 3, VOLUME = 4, AUDIO_DELAY = 5, RESIZE = 6, AUDIO_ONLY = 7;
@@ -452,6 +453,10 @@ final class MpvPlayer extends SimpleBasePlayer implements SurfaceHolder.Callback
     void background(boolean active) {
         background = active;
         applyPlayback();
+    }
+
+    float readLevel(boolean enabled) {
+        return engine instanceof EngineState.Running running ? audioLevel(running.handle, enabled) : -1;
     }
 
     void backgroundVideo(boolean hidden) {

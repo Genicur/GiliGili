@@ -78,6 +78,25 @@ impl LiveStream {
         )
     }
 
+    pub fn into_media_for_retry(mut self, host: Option<&str>, retry: u8) -> Media {
+        if host.is_some() || retry == 0 || self.media.candidates.len() < 2 {
+            return self.into_media(host);
+        }
+        let mut formats = Vec::new();
+        for (index, source) in self.metadata.iter().enumerate() {
+            if let Some(container) = source.container
+                && !formats.iter().any(|&(format, _)| format == container)
+            {
+                formats.push((container, index));
+            }
+        }
+        let index = formats
+            .get(usize::from(retry))
+            .map_or(usize::from(retry) % self.media.candidates.len(), |&(_, index)| index);
+        self.media.candidates.rotate_left(index);
+        self.media
+    }
+
     pub fn into_media(mut self, host: Option<&str>) -> Media {
         if let Some(host) = host {
             self.media
@@ -124,6 +143,30 @@ mod tests {
         let (media, values) = stream.into_parts();
         assert_eq!(media.candidates[0].url.as_ptr(), address);
         assert_eq!(values, [metadata, metadata]);
+    }
+
+    #[test]
+    fn adaptive_retry_changes_transport_without_overriding_a_fixed_host() {
+        let stream = || {
+            let mut sources = media();
+            sources.candidates.insert(
+                1,
+                MediaCandidate {
+                    url: "https://other.example/second.flv".into(),
+                    audio: None,
+                },
+            );
+            let metadata = [LiveContainer::Flv, LiveContainer::Flv, LiveContainer::Fmp4]
+                .map(|container| LiveSourceMetadata { container: Some(container), codec: None });
+            LiveStream::new(400, Vec::new(), sources).with_metadata(metadata.to_vec())
+        };
+        let first = |host: Option<&str>, retry| {
+            stream().into_media_for_retry(host, retry).candidates.remove(0).url
+        };
+        assert!(first(None, 0).contains("primary.example"));
+        assert!(first(None, 1).contains("mirror.example"));
+        assert!(first(Some("primary.example"), 1).contains("primary.example"));
+        assert!(first(Some("other.example"), 2).contains("other.example"));
     }
 
     #[test]

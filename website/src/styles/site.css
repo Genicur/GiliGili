@@ -1395,6 +1395,13 @@ svg {
   color: var(--meta);
 }
 
+.dl-portable {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .dl-list {
   display: flex;
   flex-direction: column;

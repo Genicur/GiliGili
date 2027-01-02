@@ -64,7 +64,7 @@ impl Snapshot {
 }
 
 pub trait Source: Clone + Send + Sync + 'static {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn artwork(&self, url: &str) -> Option<Vec<u8>>;
     fn snapshot(&self) -> Option<Snapshot>;
     fn dispatch(&self, command: Command, matches_track: impl FnOnce(u64) -> bool);

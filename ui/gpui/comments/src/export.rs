@@ -1,4 +1,4 @@
-use std::{collections::HashSet, io::Cursor, sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 
 use app_core::{
     Application,
@@ -17,9 +17,10 @@ use gpui_kit::{
     prelude::*,
 };
 use http::HeaderValue;
-use image::{ImageReader, RgbaImage};
+use image::RgbaImage;
 
-use super::{CommentsView, Id, format};
+use ui_model::comments as format;
+use super::{CommentsView, Id};
 use ui_core::{preferences::CommentPrefs, snapshot::Load};
 use ui_kit::ui::export::{self, ExportRow};
 
@@ -318,15 +319,7 @@ impl ExportRequest {
 }
 
 fn thumbnail(bytes: &[u8]) -> Result<RgbaImage, String> {
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(8192);
-    limits.max_image_height = Some(8192);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    reader.limits(limits);
-    let picture = reader.decode().map_err(|error| error.to_string())?;
+    let picture = ui_core::export::decode_bounded_image(bytes)?;
     if picture.width() <= export::PHOTO_WIDTH && picture.height() <= export::PHOTO_HEIGHT {
         return Ok(picture.into_rgba8());
     }

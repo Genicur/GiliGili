@@ -283,9 +283,27 @@ impl Player {
         })
     }
 
+    #[cfg(test)]
+    pub(in crate::features) fn show_resume_for_test(self, seconds: u64) {
+        self.resume_notice.set(Some(seconds));
+    }
+
     pub(super) fn restart_resume(self) {
-        self.resume_notice.set(None);
         self.seek_to(0.);
+        self.command("play", Value::Null);
+    }
+
+    pub(super) fn error_overlay(self) -> impl IntoElement {
+        let ctx = self.shell.ui_ctx;
+        dynamic(move || {
+            let (message, cta) = self.error_snapshot()?.notice();
+            Some(crate::kit::player_chrome::status_overlay(
+                ctx,
+                message,
+                Some(cta),
+                Some(Rc::new(move || self.command("play", Value::Null))),
+            ))
+        })
     }
 
     pub(super) fn buffering_message(self) -> impl IntoElement {

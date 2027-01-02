@@ -2,6 +2,7 @@ use super::{
     AsyncWindowContext, Detail, Duration, Instant, MainView, PathBuf, Phase, Route, VideoId, VideoLink,
     WeakEntity, check_controls, current, draw_frame, io, key, open_file,
 };
+use ui_core::preferences::media::LayoutTarget;
 
 #[derive(Debug, Clone, Copy)]
 struct Progress {
@@ -66,6 +67,11 @@ pub(super) async fn run(
     search(&main, cx).await?;
     let a = open_file(&main, first, cx)?;
     let start = check_controls(&a, cx).await?;
+    key("t", cx)?;
+    draw_frame(cx).await?;
+    if !a.update_in(cx, |detail, window, _| detail.is_theater(window))? {
+        return Err(io::Error::other("单窗口未进入影院模式").into());
+    }
     let jump = Duration::from_secs(media_core::playback::SEEK_SECONDS as u64);
     key("right", cx)?;
     let mut last = playing(&a, "快进", cx, |p| {
@@ -81,6 +87,9 @@ pub(super) async fn run(
         .await?;
     }
     let b = open_file(&main, second, cx)?;
+    if !b.update_in(cx, |detail, window, _| detail.is_theater(window))? {
+        return Err(io::Error::other("切换视频后未记住影院模式").into());
+    }
     playing(&b, "切换到 B", cx, |p| {
         p.frames >= 2 && p.position.as_secs() < 2 && (p.duration - 10.).abs() < 0.1
     })
@@ -193,34 +202,145 @@ async fn home(main: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> gpui_
             cx,
         );
     })?;
-    draw_frame(cx).await?;
     key("shift-enter", cx)?;
-    let start = Instant::now();
-    loop {
-        draw_frame(cx).await?;
-        if let Some(handle) =
-            super::other_player(cx, |detail, _| detail.sampled_video() == Some(&hovered))?
-        {
-            cx.update(|_, cx| {
-                handle.update(cx, |_, window, cx| crate::desktop::Desktop::close_window(window, cx))
-            })??;
-            break;
-        }
-        if start.elapsed() > Duration::from_secs(3) {
-            return Err(io::Error::other(format!(
-                "返回后 Shift+Enter 未在新窗口打开悬浮卡片 {hovered:?}"
-            ))
-            .into());
-        }
+    let manual = player(&hovered, cx).await?;
+    main.update_in(cx, |main, window, cx| {
+        window.activate_window();
+        main.edit_settings(window, cx, |s| {
+            s.window.separate_player = true;
+            s.media.set_fixed_layout(LayoutTarget::Live, None);
+            s.media.set_fixed_layout(LayoutTarget::Video, None);
+        })
+    })?;
+    draw_frame(cx).await?;
+    super::click(position, cx)?;
+    let shared = player(&id, cx).await?;
+    if shared == manual {
+        return Err(io::Error::other("多窗口模式覆盖了手动打开的窗口").into());
     }
+    cx.update(|window, _| window.activate_window())?;
+    draw_frame(cx).await?;
+    super::click(pointer, cx)?;
+    draw_frame(cx).await?;
+    #[cfg(target_os = "macos")]
+    let resized = {
+        let requested = gpui::size(px(800.), px(500.));
+        cx.update(|_, cx| shared.update(cx, |_, window, _| window.resize(requested)))??;
+        let actual = wait_for_size(
+            shared,
+            |window| (window.viewport_size().width - requested.width).abs() <= px(1.),
+            cx,
+        )
+        .await?;
+        cx.update(|_, cx| shared.update(cx, |_, window, _| window.zoom_window()))??;
+        wait_for_size(shared, |window| window.is_maximized(), cx).await?;
+        actual
+    };
+    for handle in [shared, manual] {
+        if super::other_player(cx, |detail, window| {
+            window.window_handle() == handle && detail.sampled_video() == Some(&hovered)
+        })?
+        .is_none()
+        {
+            return Err(io::Error::other("连续点击未复用播放窗口或影响了独立窗口").into());
+        }
+        cx.update(|_, cx| {
+            handle.update(cx, |_, window, cx| crate::desktop::Desktop::close_window(window, cx))
+        })??;
+    }
+    cx.update(|window, _| window.activate_window())?;
+    draw_frame(cx).await?;
+    super::click(position, cx)?;
+    let reopened = player(&id, cx).await?;
+    #[cfg(target_os = "macos")]
+    {
+        wait_for_size(reopened, |window| window.is_maximized(), cx).await?;
+        cx.update(|_, cx| reopened.update(cx, |_, window, _| window.zoom_window()))??;
+        let size = wait_for_size(reopened, |window| !window.is_maximized(), cx).await?;
+        if (size.width - resized.width).abs() > px(1.) || (size.height - resized.height).abs() > px(1.) {
+            return Err(io::Error::other(format!("最大化前 {resized:?}，还原后 {size:?}")).into());
+        }
+        println!("已验证重开后最大化，取消最大化后恢复为 {size:?}");
+    }
+    main.update_in(cx, |main, window, cx| main.open_live(std::num::NonZeroU64::MIN, window, cx))?;
+    let theater = gpui::Keystroke::parse("t")?;
+    cx.update(|_, cx| {
+        reopened.update(cx, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_keystroke(theater, cx);
+        })
+    })??;
+    draw_frame(cx).await?;
+    main.update_in(cx, |main, window, cx| main.open_live(std::num::NonZeroU64::MIN, window, cx))?;
+    let live = cx.update(|_, cx| {
+        reopened.update(cx, |_, window, cx| {
+            let live = window
+                .root::<gpui_kit::base::Root>()
+                .flatten()
+                .and_then(|root| root.read(cx).view().clone().downcast::<MainView>().ok())
+                .is_some_and(|view| matches!(view.read(cx).history.current(), Route::Live { view, .. } if view.read(cx).is_theater(window)));
+            crate::desktop::Desktop::close_window(window, cx);
+            live
+        })
+    })??;
+    if !live {
+        return Err(io::Error::other("直播未复用视频窗口或未保留影院布局").into());
+    }
+    main.update_in(cx, |main, window, cx| {
+        window.activate_window();
+        main.edit_settings(window, cx, |s| s.window.separate_player = false)
+    })?;
     if !main.read_with(cx, |view, _| {
         view.history.current_visit_id() == visit
             && view.current_page().is_some_and(|p| p.scroll.offset() == offset)
     })? {
         return Err(io::Error::other("新窗口打开后首页或滚动位置改变").into());
     }
-    println!("首页点击 {id:?} 并返回，Shift+Enter 打开悬浮卡片 {hovered:?}，保留 {offset:?}");
+    println!(
+        "已验证首页单窗口返回、视频和直播复用窗口、Shift+Enter 独立打开、关闭重建，保留 {offset:?}"
+    );
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+async fn wait_for_size(
+    handle: gpui::AnyWindowHandle,
+    ready: impl Fn(&gpui::Window) -> bool,
+    cx: &mut AsyncWindowContext,
+) -> gpui_kit::Result<gpui::Size<gpui::Pixels>> {
+    let start = Instant::now();
+    let mut last = None;
+    let mut since = start;
+    loop {
+        draw_frame(cx).await?;
+        let (size, maximized, settled) = cx.update(|_, cx| {
+            handle.update(cx, |_, window, _| {
+                (window.viewport_size(), window.is_maximized(), ready(window))
+            })
+        })??;
+        if last.replace(size) != Some(size) {
+            since = Instant::now();
+        }
+        if settled && since.elapsed() >= Duration::from_millis(180) {
+            return Ok(size);
+        }
+        if start.elapsed() > Duration::from_secs(2) {
+            return Err(io::Error::other(format!("窗口状态未恢复 {size:?}，最大化 {maximized}")).into());
+        }
+    }
+}
+
+async fn player(id: &VideoId, cx: &mut AsyncWindowContext) -> gpui_kit::Result<gpui::AnyWindowHandle> {
+    let start = Instant::now();
+    loop {
+        draw_frame(cx).await?;
+        if let Some(handle) = super::other_player(cx, |detail, _| detail.sampled_video() == Some(id))? {
+            return Ok(handle);
+        }
+        if start.elapsed() > Duration::from_secs(3) {
+            return Err(io::Error::other(format!("未在新窗口打开 {id:?}")).into());
+        }
+    }
 }
 
 async fn search(main: &WeakEntity<MainView>, cx: &mut AsyncWindowContext) -> gpui_kit::Result<()> {

@@ -425,6 +425,15 @@ final class GiliGiliMediaRelay: NSObject, URLSessionDataDelegate, @unchecked Sen
         var range: String?
         var redirects = 0
         var responseURL: URL?
+        var cached: PreloadedRange?
+        var sent = 0
+        var headerBytes = 0
+
+        func cachedChunks(_ hit: PreloadedRange) -> [Data] {
+            let header = hit.header(track: track)
+            headerBytes = header.count
+            return [header, hit.data]
+        }
 
         init(_ connection: NWConnection) {
             self.connection = connection
@@ -594,6 +603,12 @@ final class GiliGiliMediaRelay: NSObject, URLSessionDataDelegate, @unchecked Sen
                             continuation.resume(throwing: GiliGiliMediaFailure.invalid)
                             return
                         }
+                        if let hit = MediaPreload.shared.lookup(self.source, url: urls[i], range: range),
+                           hit.suffix == nil, let index = try? IndexedTrack(prefix: hit.data, length: hit.length) {
+                            hit.consume(0..<hit.data.count)
+                            continuation.resume(returning: index)
+                            return
+                        }
                         request.timeoutInterval = 3
                         let probe = IndexProbe(track: track, range: range, continuation: continuation)
                         let task = session.dataTask(with: request)
@@ -732,9 +747,20 @@ final class GiliGiliMediaRelay: NSObject, URLSessionDataDelegate, @unchecked Sen
         }
         client.track = source.audio.contains(resource.url) ? "audio" : "video"
         guard case .running(_, let session, _) = relayState,
-              let request = upstreamRequest(url: resource.url, method: client.method, range: client.range, manifest: resource.manifest) else {
+              var request = upstreamRequest(url: resource.url, method: client.method, range: client.range, manifest: resource.manifest) else {
             reject(client, 502)
             return
+        }
+        if !source.hls, !resource.manifest, client.method == "GET",
+           let hit = MediaPreload.shared.lookup(source, url: resource.url, range: client.range) {
+            client.cached = hit
+            guard let suffix = hit.suffix else {
+                client.state = .servingMemory(queue: client.cachedChunks(hit), sending: false)
+                pump(client)
+                return
+            }
+            client.range = suffix
+            request.setValue(suffix, forHTTPHeaderField: "Range")
         }
         let task = session.dataTask(with: request)
         client.state = .awaitingResponse(task: task, manifest: resource.manifest)
@@ -892,6 +918,7 @@ final class GiliGiliMediaRelay: NSObject, URLSessionDataDelegate, @unchecked Sen
             if let range = client.range {
                 let contentRange = http.value(forHTTPHeaderField: "Content-Range") ?? ""
                 guard http.statusCode == 206, let bounds = FileBounds(contentRange), bounds.matches(range),
+                      client.cached == nil || client.cached?.length == bounds.length,
                       http.expectedContentLength < 0 || http.expectedContentLength == bounds.last - bounds.first + 1 else {
                     reject(client, 502)
                     completionHandler(.cancel)
@@ -904,7 +931,8 @@ final class GiliGiliMediaRelay: NSObject, URLSessionDataDelegate, @unchecked Sen
                 if let value = http.value(forHTTPHeaderField: key), !GiliGiliVideoSource.control(value) { header += "\(key): \(value)\r\n" }
             }
             let headerData = Data((header + "\r\n").utf8)
-            client.state = .streaming(task: activeTask, queue: [headerData], queuedBytes: headerData.count,
+            let chunks = client.cached.map(client.cachedChunks) ?? [headerData]
+            client.state = .streaming(task: activeTask, queue: chunks, queuedBytes: chunks.reduce(0) { $0 + $1.count },
                                       sending: false, suspended: false, remaining: remaining)
             pump(client)
             completionHandler(.allow)
@@ -1074,6 +1102,13 @@ final class GiliGiliMediaRelay: NSObject, URLSessionDataDelegate, @unchecked Sen
         client.connection.send(content: chunk, completion: .contentProcessed { [weak self, weak client] error in
             guard let self, let client else { return }
             if error != nil { self.closeClient(client); return }
+            if let hit = client.cached {
+                let start = max(0, client.sent - client.headerBytes)
+                client.sent += chunk.count
+                let end = min(hit.data.count, client.sent - client.headerBytes)
+                if end > start { hit.consume(start..<end) }
+                if end == hit.data.count { client.cached = nil }
+            }
             switch client.state {
             case .servingMemory(let queue, _):
                 client.state = .servingMemory(queue: queue, sending: false)

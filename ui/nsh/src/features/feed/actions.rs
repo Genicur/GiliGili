@@ -42,6 +42,7 @@ enum Action {
     RetryFolders(NonZeroU64),
     DeleteCloudHistory,
     Login,
+    Disabled,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -305,7 +306,7 @@ impl Menu {
             move |result| {
                 self.later.replace(Some(match result {
                     Ok(uid) if watch_later || self.source.with(|card| {
-                        matches!(&card.target, Target::Online(link) if link.id.bvid().is_some_and(|key| self.browser.later.saved(self.epoch, &key)))
+                        matches!(&card.target, Target::Online(link) if link.id.bvid().is_some_and(|key| self.browser.later.saved(self.browser, self.epoch, &key)))
                     }) => Action::RemoveLater(uid),
                     Ok(uid) => Action::Later(uid),
                     Err(RequestError::SignIn(_)) => Action::Login,
@@ -331,7 +332,16 @@ impl Menu {
         );
         let in_recommended =
             self.browser.route.with_untracked(Browse::tab) == Some(Home::Recommended);
+        let removing_watch_later = self
+            .source
+            .with(|card| self.browser.is_watch_later_removing_untracked(&card.target));
         let later_entry = self.later.get().map(|action| {
+            if removing_watch_later {
+                return (
+                    Action::Disabled,
+                    Choice::disabled("正在移出稍后再看", "").icon(icons::WATCH_LATER),
+                );
+            }
             let detail = match action {
                 Action::Login if crate::terminal() => "v · 请先登录主账号",
                 Action::Login => "请先登录主账号",
@@ -588,6 +598,7 @@ impl Menu {
                 }
             }
             Action::PlayFromHere => self.play_from_here(),
+            Action::Disabled => {}
         }
     }
 
@@ -1511,6 +1522,510 @@ mod tests {
         ui.press("text:过滤「科技」分区")?;
         ui.wait_for("text:已过滤「科技」分区")?;
         ui.wait_for("text:count:0 focus:Filter(0)")?;
+        Ok(())
+    }
+
+    struct WatchLaterWriteExecutor {
+        app: app_core::Application,
+        writes: std::sync::Mutex<std::collections::VecDeque<nsh_client::Job>>,
+        write_count: std::sync::atomic::AtomicUsize,
+    }
+
+    impl WatchLaterWriteExecutor {
+        fn new(app: app_core::Application) -> Self {
+            Self {
+                app,
+                writes: std::sync::Mutex::new(std::collections::VecDeque::new()),
+                write_count: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        fn write_count(&self) -> usize {
+            self.write_count.load(std::sync::atomic::Ordering::SeqCst)
+        }
+
+        fn pending_writes(&self) -> usize {
+            self.writes.lock().unwrap_or_else(|e| e.into_inner()).len()
+        }
+
+        fn pop_write(&self) -> Option<nsh_client::Job> {
+            self.writes
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop_front()
+        }
+    }
+
+    impl nsh_client::Executor for WatchLaterWriteExecutor {
+        fn submit(
+            &self,
+            queue: nsh_client::Queue,
+            job: nsh_client::Job,
+        ) -> Result<(), RequestError> {
+            match queue {
+                nsh_client::Queue::Write => {
+                    self.write_count
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    self.writes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push_back(job);
+                }
+                _ => job(&self.app),
+            }
+            Ok(())
+        }
+    }
+
+    fn seed_test_account(app: &app_core::Application, uid: NonZeroU64) {
+        use app_core::accounts::{
+            Account, Cookies, Identity, LoginMethod, LoginRequest, Purpose, Session,
+        };
+        let session = Session::new(
+            Account {
+                mid: uid,
+                name: "测试账号".into(),
+                method: LoginMethod::Cookie,
+            },
+            Cookies::parse("SESSDATA=test-session; bili_jct=test-csrf").unwrap(),
+            None,
+        );
+        let accounts = app.accounts().unwrap();
+        accounts.login(LoginRequest::Add, &session).unwrap();
+        accounts
+            .select_identity(Some(Purpose::Main), Identity::Saved(uid))
+            .unwrap();
+    }
+
+    fn sample_watch_later_cards(aid1: NonZeroU64, aid2: NonZeroU64) -> Vec<Card> {
+        let bvid1 = app_core::links::Bvid::from_aid(aid1).unwrap();
+        let bvid2 = app_core::links::Bvid::from_aid(aid2).unwrap();
+        let template = super::super::tests::sample_page(1)
+            .items
+            .into_iter()
+            .next()
+            .unwrap();
+        let mut first = template.clone();
+        first.title = "视频一P2".into();
+        first.target = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Av(aid1),
+            part: std::num::NonZeroU32::new(2),
+            start: None,
+        });
+        let mut second = template.clone();
+        second.title = "视频一BV".into();
+        second.target = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Bv(bvid1),
+            part: None,
+            start: None,
+        });
+        let mut third = template;
+        third.title = "视频二".into();
+        third.target = Target::Online(app_core::links::VideoLink {
+            id: app_core::links::VideoId::Bv(bvid2),
+            part: None,
+            start: None,
+        });
+        vec![first, second, third]
+    }
+
+    #[test]
+    fn watch_later_concurrent_removal_dedup_retry_back_cancel_and_epoch_isolation()
+    -> Result<(), String> {
+        #[component]
+        fn DedupFixture() -> impl IntoElement {
+            crate::with_shell(|shell| {
+                let uid = NonZeroU64::new(777).unwrap();
+                let aid1 = NonZeroU64::new(101).unwrap();
+                let aid2 = NonZeroU64::new(102).unwrap();
+                let bvid1 = app_core::links::Bvid::from_aid(aid1).unwrap();
+                let app = shell.client.get().app().clone();
+                seed_test_account(&app, uid);
+                let exec = std::sync::Arc::new(WatchLaterWriteExecutor::new(app.clone()));
+                shell
+                    .client
+                    .replace(shell.client.get().with_executor(exec.clone()));
+
+                let b = browser(shell);
+                b.route.set(library::section(1));
+                b.display(
+                    catalog::Page {
+                        items: sample_watch_later_cards(aid1, aid2),
+                        next: None,
+                    }
+                    .into(),
+                    Load::Open,
+                );
+
+                let auto_callbacks = stored(0usize);
+                let stage = signal("init");
+                let held_epoch0: Stored<Option<nsh_client::Job>> = stored(None);
+
+                on_host_event("test.step", move |step| match step.as_str().unwrap() {
+                    "open_menu" => {
+                        b.options(0);
+                        stage.set("menu_opened");
+                    }
+                    "trigger_concurrent" => {
+                        b.auto_remove_watch_later(
+                            app_core::links::VideoId::Bv(bvid1.clone()),
+                            bvid1.clone(),
+                            move || {
+                                auto_callbacks.with(|count| *count += 1);
+                            },
+                        );
+                        assert_eq!(exec.write_count(), 1);
+                        b.remove_watch_later(0);
+                        b.remove_watch_later(1);
+                        assert_eq!(exec.write_count(), 1);
+                        stage.set("concurrent_triggered");
+                    }
+                    "assert_still_one_write" => {
+                        assert_eq!(exec.write_count(), 1);
+                        assert_eq!(exec.pending_writes(), 1);
+                        assert!(b.is_watch_later_removing_bvid(&bvid1));
+                        drop(exec.pop_write().unwrap());
+                        stage.set("first_failed");
+                    }
+                    "verify_unlocked_and_retry_via_menu" => {
+                        assert!(!b.is_watch_later_removing_bvid(&bvid1));
+                        assert_eq!(b.count.get_untracked(), 3);
+                        assert_eq!(auto_callbacks.get(), 0);
+                        b.options(0);
+                        stage.set("retry_menu_opened");
+                    }
+                    "back_cancel_after_menu_remove" => {
+                        assert_eq!(exec.write_count(), 2);
+                        assert_eq!(exec.pending_writes(), 1);
+                        b.sheet.set(None);
+                        let job = exec.pop_write().unwrap();
+                        job(&app);
+                        stage.set("menu_remove_completed");
+                    }
+                    "verify_video_level_cleanup_survived_back" => {
+                        assert!(!b.is_watch_later_removing_bvid(&bvid1));
+                        assert_eq!(b.count.get_untracked(), 1);
+                        assert!(!b.has_watch_later_video(&bvid1));
+                        b.display(
+                            catalog::Page {
+                                items: sample_watch_later_cards(aid1, aid2),
+                                next: None,
+                            }
+                            .into(),
+                            Load::Open,
+                        );
+                        b.auto_remove_watch_later(
+                            app_core::links::VideoId::Av(aid1),
+                            bvid1.clone(),
+                            || {},
+                        );
+                        assert_eq!(exec.write_count(), 3);
+                        held_epoch0.replace(exec.pop_write());
+                        shell.identity_epoch.update(|epoch| *epoch += 1);
+                        assert!(!b.is_watch_later_removing_bvid(&bvid1));
+                        b.remove_watch_later(0);
+                        assert_eq!(exec.write_count(), 4);
+                        assert!(b.is_watch_later_removing_bvid(&bvid1));
+                        let stale_job = held_epoch0.replace(None).unwrap();
+                        stale_job(&app);
+                        stage.set("stale_epoch_finished");
+                    }
+                    "verify_epoch_isolation_and_finish_new" => {
+                        assert!(b.is_watch_later_removing_bvid(&bvid1));
+                        assert_eq!(b.count.get_untracked(), 3);
+                        b.remove_watch_later(1);
+                        assert_eq!(exec.write_count(), 4);
+                        let current_job = exec.pop_write().unwrap();
+                        current_job(&app);
+                        stage.set("new_epoch_finished");
+                    }
+                    "verify_new_epoch_cleanup" => {
+                        assert!(!b.is_watch_later_removing_bvid(&bvid1));
+                        assert_eq!(b.count.get_untracked(), 1);
+                        stage.set("all_done");
+                    }
+                    other => panic!("unexpected step: {other}"),
+                });
+
+                view()
+                    .size_full()
+                    .child(b.grid(false, false))
+                    .child(text(move || stage.get()))
+                    .child(dynamic(move || match b.sheet.get()? {
+                        Sheet::Card(i) => Some(untracked(|| page(b, i))),
+                        _ => None,
+                    }))
+            })
+        }
+
+        let private = crate::fixture_root();
+        let root = windowed_root::<DedupFixture>()
+            .app_id("io.github.giligili.watch-later-dedup")
+            .capabilities_json(
+                r#"{"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","test.step"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(720.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host.send(
+            "giligili.environment",
+            json!({
+                "tv": true,
+                "smallest_width_dp": 720,
+                "secure_storage": true,
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
+            }),
+        )?;
+        cfg.host
+            .handle("giligili.secure", |call| call.resolve(json!(true)));
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|err| err.to_string())?;
+        ui.first_render()?;
+
+        ui.send_host_event("test.step", json!("open_menu"))?;
+        ui.wait_for("text:移出稍后再看")?;
+        ui.send_host_event("test.step", json!("trigger_concurrent"))?;
+        ui.wait_for("text:concurrent_triggered")?;
+        ui.send_host_event(crate::host::KEY, json!("ok"))?;
+        ui.send_host_event("test.step", json!("assert_still_one_write"))?;
+        ui.wait_for("text:first_failed")?;
+        ui.send_host_event("test.step", json!("verify_unlocked_and_retry_via_menu"))?;
+        ui.wait_for("text:移出稍后再看")?;
+        ui.send_host_event(crate::host::KEY, json!("ok"))?;
+        ui.send_host_event("test.step", json!("back_cancel_after_menu_remove"))?;
+        ui.wait_for("text:menu_remove_completed")?;
+        ui.send_host_event(
+            "test.step",
+            json!("verify_video_level_cleanup_survived_back"),
+        )?;
+        ui.wait_for("text:stale_epoch_finished")?;
+        ui.send_host_event("test.step", json!("verify_epoch_isolation_and_finish_new"))?;
+        ui.wait_for("text:new_epoch_finished")?;
+        ui.send_host_event("test.step", json!("verify_new_epoch_cleanup"))?;
+        ui.wait_for("text:all_done")?;
+        Ok(())
+    }
+
+    #[test]
+    fn tv_card_menu_disables_watch_later_while_removing_and_ignores_ok() -> Result<(), String> {
+        #[component]
+        fn TvDisabledMenuFixture() -> impl IntoElement {
+            crate::with_shell(|shell| {
+                let uid = NonZeroU64::new(888).unwrap();
+                let aid1 = NonZeroU64::new(101).unwrap();
+                let aid2 = NonZeroU64::new(102).unwrap();
+                let bvid1 = app_core::links::Bvid::from_aid(aid1).unwrap();
+                let app = shell.client.get().app().clone();
+                seed_test_account(&app, uid);
+                let exec = std::sync::Arc::new(WatchLaterWriteExecutor::new(app));
+                shell
+                    .client
+                    .replace(shell.client.get().with_executor(exec.clone()));
+
+                let b = browser(shell);
+                b.route.set(library::section(1));
+                b.display(
+                    catalog::Page {
+                        items: sample_watch_later_cards(aid1, aid2),
+                        next: None,
+                    }
+                    .into(),
+                    Load::Open,
+                );
+                let stage = signal("init");
+                on_host_event("test.tv_menu", move |step| match step.as_str().unwrap() {
+                    "start_remove_and_open_menu" => {
+                        b.auto_remove_watch_later(
+                            app_core::links::VideoId::Av(aid1),
+                            bvid1.clone(),
+                            || {},
+                        );
+                        assert_eq!(exec.write_count(), 1);
+                        b.options(0);
+                        stage.set("menu_open");
+                    }
+                    "verify_ok_ignored" => {
+                        assert_eq!(exec.write_count(), 1);
+                        assert!(matches!(b.sheet.get_untracked(), Some(Sheet::Card(0))));
+                        stage.set("ok_ignored");
+                    }
+                    other => panic!("unexpected step: {other}"),
+                });
+
+                view()
+                    .size_full()
+                    .child(b.grid(false, false))
+                    .child(text(move || stage.get()))
+                    .child(dynamic(move || match b.sheet.get()? {
+                        Sheet::Card(i) => Some(untracked(|| page(b, i))),
+                        _ => None,
+                    }))
+            })
+        }
+
+        let private = crate::fixture_root();
+        let root = windowed_root::<TvDisabledMenuFixture>()
+            .app_id("io.github.giligili.tv-menu-removing")
+            .capabilities_json(
+                r#"{"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","test.tv_menu"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(720.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host.send(
+            "giligili.environment",
+            json!({
+                "tv": true,
+                "smallest_width_dp": 720,
+                "secure_storage": true,
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
+            }),
+        )?;
+        cfg.host
+            .handle("giligili.secure", |call| call.resolve(json!(true)));
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|err| err.to_string())?;
+        ui.first_render()?;
+
+        ui.send_host_event("test.tv_menu", json!("start_remove_and_open_menu"))?;
+        ui.wait_for("text:正在移出稍后再看")?;
+        ui.send_host_event(crate::host::KEY, json!("ok"))?;
+        ui.send_host_event("test.tv_menu", json!("verify_ok_ignored"))?;
+        ui.wait_for("text:ok_ignored")?;
+        Ok(())
+    }
+
+    #[test]
+    fn later_toggle_dedups_with_browser_watch_later_removal() -> Result<(), String> {
+        #[component]
+        fn LaterDedupFixture() -> impl IntoElement {
+            crate::with_shell(|shell| {
+                let uid = NonZeroU64::new(888).unwrap();
+                let aid1 = NonZeroU64::new(101).unwrap();
+                let aid2 = NonZeroU64::new(102).unwrap();
+                let bvid1 = app_core::links::Bvid::from_aid(aid1).unwrap();
+                let app = shell.client.get().app().clone();
+                seed_test_account(&app, uid);
+                let exec = std::sync::Arc::new(WatchLaterWriteExecutor::new(app.clone()));
+                shell
+                    .client
+                    .replace(shell.client.get().with_executor(exec.clone()));
+
+                let b = browser(shell);
+                b.route.set(library::section(1));
+                b.display(
+                    catalog::Page {
+                        items: sample_watch_later_cards(aid1, aid2),
+                        next: None,
+                    }
+                    .into(),
+                    Load::Open,
+                );
+                let stage = signal("init");
+                on_host_event("test.later_dedup", move |step| {
+                    match step.as_str().unwrap() {
+                        "toggle_remove_and_collide" => {
+                            let epoch = shell.identity_epoch.get_untracked();
+                            b.later
+                                .set(b, app_core::links::VideoId::Av(aid1), uid, true, false);
+                            assert_eq!(exec.write_count(), 1);
+                            assert!(b.is_watch_later_removing_bvid(&bvid1));
+                            assert!(!b.later.saved(b, epoch, &bvid1));
+                            assert_eq!(
+                                b.later
+                                    .selection(b, &app_core::links::VideoId::Bv(bvid1.clone())),
+                                Some(false)
+                            );
+                            b.auto_remove_watch_later(
+                                app_core::links::VideoId::Bv(bvid1.clone()),
+                                bvid1.clone(),
+                                || {},
+                            );
+                            b.remove_watch_later(0);
+                            b.later.set(
+                                b,
+                                app_core::links::VideoId::Bv(bvid1.clone()),
+                                uid,
+                                true,
+                                false,
+                            );
+                            b.later.set(
+                                b,
+                                app_core::links::VideoId::Bv(bvid1.clone()),
+                                uid,
+                                false,
+                                false,
+                            );
+                            assert_eq!(exec.write_count(), 1);
+                            let job = exec.pop_write().unwrap();
+                            job(&app);
+                            stage.set("removed");
+                        }
+                        "verify_cleaned" => {
+                            assert!(!b.is_watch_later_removing_bvid(&bvid1));
+                            assert_eq!(b.count.get_untracked(), 1);
+                            stage.set("done");
+                        }
+                        other => panic!("unexpected step: {other}"),
+                    }
+                });
+
+                view().size_full().child(text(move || stage.get()))
+            })
+        }
+
+        let private = crate::fixture_root();
+        let root = windowed_root::<LaterDedupFixture>()
+            .app_id("io.github.giligili.later-toggle-dedup")
+            .capabilities_json(
+                r#"{"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.key","giligili.codecs","test.later_dedup"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(720.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host.send(
+            "giligili.environment",
+            json!({
+                "tv": true,
+                "smallest_width_dp": 720,
+                "secure_storage": true,
+                "offline_replay": true,
+                "files": private.files(),
+                "cache": private.cache()
+            }),
+        )?;
+        cfg.host
+            .handle("giligili.secure", |call| call.resolve(json!(true)));
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|err| err.to_string())?;
+        ui.first_render()?;
+
+        ui.send_host_event("test.later_dedup", json!("toggle_remove_and_collide"))?;
+        ui.wait_for("text:removed")?;
+        ui.send_host_event("test.later_dedup", json!("verify_cleaned"))?;
+        ui.wait_for("text:done")?;
         Ok(())
     }
 }

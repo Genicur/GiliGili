@@ -240,12 +240,12 @@ fn main() -> io::Result<()> {
     crossterm::style::force_color_output(true);
     let _players = video::JoinOnExit;
     let mut session = Session::enter()?;
-    let data = private_root(dirs::data_local_dir())?;
-    let mut cache = private_root(dirs::cache_dir())?;
-    if cache == data {
-        cache.push("cache");
-    }
+    let (data, cache) = storage::terminal_directories()?;
     bridge::prepare(&data, &cache)?;
+    #[cfg(windows)]
+    if env::var_os(storage::COMPONENT_PORTABLE_ROOT).is_some() {
+        tempfile::env::override_temp_dir(&cache).map_err(|_| io::Error::other("临时目录已初始化"))?;
+    }
     if query.len() == 1 && PathBuf::from(&query[0]).is_file() {
         return local::play(
             PathBuf::from(&query[0]).canonicalize()?,
@@ -270,11 +270,6 @@ fn main() -> io::Result<()> {
     );
     bridge::join_workers();
     result
-}
-
-fn private_root(base: Option<PathBuf>) -> io::Result<PathBuf> {
-    base.map(|path| path.join("giligili-tui"))
-        .ok_or_else(|| io::Error::other("找不到用户数据目录"))
 }
 
 fn rgb(value: u32) -> [u8; 3] {
@@ -873,17 +868,81 @@ mod tests {
     use ratatui_core::{backend::TestBackend, buffer::Buffer};
     use ui_nsh::kit::{
         InputContext,
-        navigation::{RailItem, RailPlacement, destinations},
+        navigation::{RailBadge, RailItem, RailPlacement, destinations},
     };
     use ui_nsh::policy::{DeviceKind, InputMode, Inset, UiContext};
 
-    fn render_settled(view: &mut AppView, area: Rect, frames: usize) -> Buffer {
-        let Ok(mut terminal) = Terminal::new(TestBackend::new(area.width, area.height));
-        for _ in 0..frames {
-            std::thread::sleep(Duration::from_millis(15));
-            let Ok(_) = terminal.draw(|frame| view.render(frame, area));
+    pub(super) struct Screen {
+        terminal: Terminal<TestBackend>,
+        wake: std::sync::mpsc::Receiver<()>,
+    }
+
+    impl Screen {
+        pub(super) fn new(view: &mut AppView, width: u16, height: u16) -> Self {
+            let (tx, wake) = std::sync::mpsc::sync_channel(1);
+            view.set_wake_callback(Some(Arc::new(move || {
+                let _ = tx.try_send(());
+            })));
+            let Ok(terminal) = Terminal::new(TestBackend::new(width, height));
+            Self { terminal, wake }
         }
-        terminal.backend().buffer().clone()
+
+        pub(super) fn draw(&mut self, view: &mut AppView) -> &Buffer {
+            let Ok(_) = self.terminal.draw(|frame| view.render(frame, frame.area()));
+            self.terminal.backend().buffer()
+        }
+
+        fn wait(&self, view: &AppView, until: Instant) {
+            let due = view.next_frame_deadline().unwrap_or(until).min(until);
+            let _ = self.wake.recv_timeout(due.saturating_duration_since(Instant::now()));
+        }
+
+        #[track_caller]
+        pub(super) fn until(
+            &mut self,
+            view: &mut AppView,
+            expected: &str,
+            mut ready: impl FnMut(&Buffer) -> bool,
+        ) -> &Buffer {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let frame = self.draw(view);
+                if ready(frame) {
+                    return self.terminal.backend().buffer();
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "waiting for {expected}: {}",
+                    contents(frame, frame.area.width)
+                );
+                self.wait(view, deadline);
+            }
+        }
+
+        fn hover_rail(&mut self, view: &mut AppView, from: u16, to: u16) -> u16 {
+            assert!(from < to);
+            let row = self.terminal.backend().buffer().area.height / 2;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                self.draw(view);
+                for col in from..to {
+                    while self.wake.try_recv().is_ok() {}
+                    if view.handle(mouse_move(col, row)) == nsh_platform_tui::Handled::Ignored {
+                        continue;
+                    }
+                    let _ = self.wake.try_recv();
+                    if let Some(x) = rail(self.draw(view)).filter(|x| (from..to).contains(x)) {
+                        return x;
+                    }
+                    self.wait(view, Instant::now() + Duration::from_millis(16));
+                    if let Some(x) = rail(self.draw(view)).filter(|x| (from..to).contains(x)) {
+                        return x;
+                    }
+                }
+                assert!(Instant::now() < deadline, "no resize handle in columns {from}..{to}");
+                self.wait(view, deadline.min(Instant::now() + Duration::from_millis(16)));
+            }
+        }
     }
 
     fn mouse_move(column: u16, row: u16) -> Input {
@@ -894,31 +953,26 @@ mod tests {
         Input::Mouse(input)
     }
 
-    fn row_text(buffer: &Buffer, y: u16, x_start: u16, x_end: u16) -> String {
+    fn contents(buffer: &Buffer, width: u16) -> String {
         use unicode_width::UnicodeWidthStr;
         let mut out = String::new();
-        let mut x = x_start;
-        let limit = x_end.min(buffer.area.width);
-        while x < limit {
-            let sym = buffer[(x, y)].symbol();
-            out.push_str(sym);
-            x += sym.width().max(1) as u16;
+        for y in 0..buffer.area.height {
+            let mut x = 0;
+            while x < width.min(buffer.area.width) {
+                let sym = buffer[(x, y)].symbol();
+                out.push_str(sym);
+                x += sym.width().max(1) as u16;
+            }
+            out.push('\n');
         }
         out
     }
 
-    fn find_rail_glyphs(buffer: &Buffer) -> Vec<(u16, usize, usize)> {
-        (0..buffer.area.width.saturating_sub(1))
-            .filter_map(|x| {
-                let thin = (0..buffer.area.height)
-                    .filter(|&y| buffer[(x, y)].symbol() == "│")
-                    .count();
-                let thick = (0..buffer.area.height)
-                    .filter(|&y| buffer[(x, y)].symbol() == "┃")
-                    .count();
-                (thin > 0 && (1..=5).contains(&thick)).then_some((x, thin, thick))
-            })
-            .collect()
+    fn rail(buffer: &Buffer) -> Option<u16> {
+        (0..buffer.area.width / 2).find(|&x| {
+            let column = || (0..buffer.area.height).map(|y| buffer[(x, y)].symbol());
+            column().any(|s| s == "┃") && column().any(|s| s == "│")
+        })
     }
 
     #[component]
@@ -965,7 +1019,7 @@ mod tests {
             RailItem {
                 value: 2,
                 profile: None,
-                unread: Some(unread),
+                unread: Some(RailBadge::Notifications(unread)),
                 reselect: None,
                 id: "nav-msg",
                 glyph: "bell",
@@ -995,49 +1049,20 @@ mod tests {
         let mut view = AppView::new(options);
         let host = view.host();
         view.load(Root::of::<RailFixture>().capabilities_json(r#"{"host":["test.toggle"]}"#))?;
-        let area = Rect::new(0, 0, 120, 30);
-
-        let collapsed = render_settled(&mut view, area, 4);
-        let left_collapsed: String = (0..area.height)
-            .map(|y| row_text(&collapsed, y, 0, 8))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            left_collapsed.contains("首页"),
-            "collapsed text rail keeps labels:\n{left_collapsed}"
-        );
-        assert!(
-            !left_collapsed.contains('1'),
-            "collapsed rail hides shortcut 1:\n{left_collapsed}"
-        );
-        assert!(
-            !left_collapsed.contains('2'),
-            "collapsed rail hides shortcut 2:\n{left_collapsed}"
-        );
-        assert!(
-            left_collapsed.contains('3'),
-            "collapsed rail keeps unread badge:\n{left_collapsed}"
-        );
+        let mut screen = Screen::new(&mut view, 120, 30);
+        let collapsed = screen.until(&mut view, "collapsed navigation with unread count", |frame| {
+            let text = contents(frame, 8);
+            text.contains("首页") && text.contains('3')
+        });
+        let text = contents(collapsed, 8);
+        assert!(!text.contains(['1', '2']), "unexpected shortcuts: {text}");
 
         host.send("test.toggle", serde_json::Value::Bool(true))
             .map_err(io::Error::other)?;
-        let expanded = render_settled(&mut view, area, 4);
-        let left_expanded: String = (0..area.height)
-            .map(|y| row_text(&expanded, y, 0, 14))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            left_expanded.contains('1'),
-            "expanded rail shows shortcut 1:\n{left_expanded}"
-        );
-        assert!(
-            left_expanded.contains('2'),
-            "expanded rail shows shortcut 2:\n{left_expanded}"
-        );
-        assert!(
-            left_expanded.contains('3'),
-            "expanded rail shows unread badge:\n{left_expanded}"
-        );
+        screen.until(&mut view, "expanded shortcuts and unread count", |frame| {
+            let text = contents(frame, 14);
+            text.contains('1') && text.contains('2') && text.contains('3')
+        });
         view.stop();
         Ok(())
     }
@@ -1065,93 +1090,44 @@ mod tests {
                 .capabilities_json(&bridge::capabilities()),
         )?;
 
-        let area = Rect::new(0, 0, 160, 40);
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let idle = loop {
-            let frame = render_settled(&mut view, area, 2);
-            if (0..area.height).any(|y| row_text(&frame, y, 0, 14).contains("首页")) {
-                break frame;
-            }
-            assert!(Instant::now() < deadline, "home navigation rail did not appear");
-        };
-        assert!(find_rail_glyphs(&idle).is_empty(), "resize rails must be hidden at rest");
-
-        let mut sidebar_seen = false;
-        let mut grid = None;
-        for col in 0..=45_u16 {
-            view.handle(mouse_move(col, 20));
-            let hovered = render_settled(&mut view, area, 2);
-            for (x, ..) in find_rail_glyphs(&hovered) {
-                if x <= 13 {
-                    sidebar_seen = true;
-                } else {
-                    grid = Some(x);
-                }
-            }
-            if sidebar_seen && grid.is_some() {
-                break;
-            }
-        }
-        assert!(sidebar_seen, "hovering navigation rail edge should reveal resize rail");
-        let start = grid.expect("hovering grid left edge should reveal resize rail");
-        let wait_for_rail = |view: &mut AppView, column: Option<u16>| {
-            let deadline = Instant::now() + Duration::from_secs(2);
-            loop {
-                let frame = render_settled(view, area, 1);
-                let rails = find_rail_glyphs(&frame);
-                let matched = match column {
-                    Some(x) => rails.iter().any(|r| r.0 == x),
-                    None => rails.is_empty(),
-                };
-                if matched {
-                    break;
-                }
-                assert!(Instant::now() < deadline, "expected rail {column:?}, got {rails:?}");
-            }
-        };
-        let edge = 13;
+        let mut screen = Screen::new(&mut view, 160, 40);
+        let navigation_end = 14;
+        let idle = screen.until(&mut view, "home navigation", |frame| {
+            contents(frame, navigation_end).contains("首页")
+        });
+        assert_eq!(rail(idle), None, "resize handles must be hidden at rest");
+        let middle = idle.area.width / 2;
+        let row = idle.area.height / 2;
+        let sidebar = screen.hover_rail(&mut view, 0, navigation_end);
+        let start = screen.hover_rail(&mut view, navigation_end, middle);
+        let edge = sidebar + 2;
+        assert!(start > edge, "the grid needs room to expand");
+        view.handle(mouse_move(start, row));
+        screen.until(&mut view, "grid hover", |frame| rail(frame) == Some(start));
         let mut drag = MouseInput::default();
         drag.column = start;
-        drag.row = 20;
+        drag.row = row;
         drag.kind = MouseKind::Down(nsh_platform_tui::MouseButton::Left);
-        view.handle(mouse_move(start, drag.row));
         view.handle(Input::Mouse(drag));
-        render_settled(&mut view, area, 3);
-        view.handle(mouse_move(edge, drag.row));
-        wait_for_rail(&mut view, Some(edge));
+        view.handle(mouse_move(edge, row));
+        screen.until(&mut view, "full-width preview", |frame| rail(frame) == Some(edge));
         drag.column = edge;
         drag.kind = MouseKind::Up(nsh_platform_tui::MouseButton::Left);
         view.handle(Input::Mouse(drag));
-        view.handle(mouse_move(80, drag.row));
-        wait_for_rail(&mut view, None);
-        view.handle(mouse_move(edge, drag.row));
-        wait_for_rail(&mut view, Some(edge));
-        view.handle(mouse_move(80, 20));
-        wait_for_rail(&mut view, None);
+        view.handle(mouse_move(middle, row));
+        screen.until(&mut view, "hidden after release", |frame| rail(frame).is_none());
+        view.handle(mouse_move(edge, row));
+        screen.until(&mut view, "committed grid width", |frame| rail(frame) == Some(edge));
+        view.handle(mouse_move(middle, row));
+        screen.until(&mut view, "hidden after leaving", |frame| rail(frame).is_none());
 
         host.send("giligili.shortcut", serde_json::json!("secondary-b"))
             .map_err(io::Error::other)?;
-        let collapsed = render_settled(&mut view, area, 5);
-        let collapsed_rail: String = (2..area.height)
-            .map(|y| row_text(&collapsed, y, 0, 8))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(
-            !collapsed_rail.contains('1') && !collapsed_rail.contains('2'),
-            "collapsed app rail must hide shortcuts:\n{collapsed_rail}"
-        );
-        let mut collapsed_divider = false;
-        for col in 4..=6_u16 {
-            view.handle(mouse_move(col, 20));
-            let hovered = render_settled(&mut view, area, 2);
-            if !find_rail_glyphs(&hovered).is_empty() {
-                collapsed_divider = true;
-            }
-        }
-        assert!(
-            collapsed_divider,
-            "collapsed navigation rail divider should still reveal on hover"
-        );
+        screen.until(&mut view, "collapsed navigation", |frame| {
+            let text = contents(frame, 8);
+            text.contains("首页") && !text.contains(['1', '2'])
+        });
+        screen.hover_rail(&mut view, 0, sidebar);
         view.stop();
         bridge::shutdown(&host);
         Ok(())
@@ -1208,40 +1184,23 @@ mod tests {
         ui_nsh::set_terminal_graphics(false);
         let mut view = AppView::new(options);
         view.load(Root::of::<ControlsFixture>())?;
-        let area = Rect::new(0, 0, 80, 10);
-        let rendered = render_settled(&mut view, area, 4);
-        let text: String = (0..area.height)
-            .map(|y| row_text(&rendered, y, 0, area.width))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let mut screen = Screen::new(&mut view, 80, 10);
+        let frame = screen.until(&mut view, "slider value", |frame| contents(frame, 80).contains("75%"));
+        let text = contents(frame, 80);
         assert!(text.contains("长按"), "expected concise hold-speed caption:\n{text}");
         assert!(!text.contains("设置长按倍速"), "long accessibility label leaked:\n{text}");
         assert!(text.contains("↺"), "expected concise undo caption:\n{text}");
-        assert!(text.contains("75%"), "expected numeric slider readout:\n{text}");
         view.stop();
         Ok(())
     }
 
-    #[test]
-    fn drain_input_batch_coalesces_motion_and_preserves_order() -> io::Result<()> {
-        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent};
+    fn run_batch(
+        events: impl IntoIterator<Item = Event>,
+        flow: ControlFlow<bool>,
+    ) -> io::Result<(bool, Vec<BatchEvent>, Vec<bool>, usize)> {
         use std::{cell::RefCell, collections::VecDeque};
 
-        let mouse = |kind: MouseEventKind, column: u16, modifiers: KeyModifiers| {
-            Event::Mouse(MouseEvent { kind, column, row: 10, modifiers })
-        };
-
-        let queue = RefCell::new(VecDeque::from([
-            mouse(MouseEventKind::Moved, 1, KeyModifiers::NONE),
-            mouse(MouseEventKind::Moved, 2, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 3, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 4, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 5, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 6, KeyModifiers::SHIFT),
-            mouse(MouseEventKind::Drag(MouseButton::Left), 7, KeyModifiers::SHIFT),
-            mouse(MouseEventKind::Drag(MouseButton::Right), 8, KeyModifiers::SHIFT),
-            mouse(MouseEventKind::Up(MouseButton::Left), 8, KeyModifiers::NONE),
-        ]));
+        let queue = RefCell::new(events.into_iter().collect::<VecDeque<_>>());
         let mut polls = Vec::new();
         let mut processed = Vec::new();
         let stop = drain_input_batch(
@@ -1253,11 +1212,37 @@ mod tests {
             || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
             |event| {
                 processed.push(event);
-                Ok(ControlFlow::Continue(()))
+                Ok(flow)
             },
             || true,
         )?;
+        Ok((stop, processed, polls, queue.borrow().len()))
+    }
+
+    #[test]
+    fn drain_input_batch_coalesces_motion_and_preserves_order() -> io::Result<()> {
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent};
+
+        let mouse = |kind: MouseEventKind, column: u16, modifiers: KeyModifiers| {
+            Event::Mouse(MouseEvent { kind, column, row: 10, modifiers })
+        };
+
+        let (stop, processed, polls, remaining) = run_batch(
+            [
+                mouse(MouseEventKind::Moved, 1, KeyModifiers::NONE),
+                mouse(MouseEventKind::Moved, 2, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 3, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 4, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 5, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 6, KeyModifiers::SHIFT),
+                mouse(MouseEventKind::Drag(MouseButton::Left), 7, KeyModifiers::SHIFT),
+                mouse(MouseEventKind::Drag(MouseButton::Right), 8, KeyModifiers::SHIFT),
+                mouse(MouseEventKind::Up(MouseButton::Left), 8, KeyModifiers::NONE),
+            ],
+            ControlFlow::Continue(()),
+        )?;
         assert!(!stop);
+        assert_eq!(remaining, 0);
         assert_eq!(polls, vec![true, true, true, true, true, true, true, true, false]);
         assert_eq!(
             processed,
@@ -1278,21 +1263,13 @@ mod tests {
             ]
         );
 
-        let queue = RefCell::new(VecDeque::from([
-            mouse(MouseEventKind::Drag(MouseButton::Left), 10, KeyModifiers::NONE),
-            mouse(MouseEventKind::Drag(MouseButton::Right), 11, KeyModifiers::NONE),
-            mouse(MouseEventKind::Moved, 12, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Break(false))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                mouse(MouseEventKind::Drag(MouseButton::Left), 10, KeyModifiers::NONE),
+                mouse(MouseEventKind::Drag(MouseButton::Right), 11, KeyModifiers::NONE),
+                mouse(MouseEventKind::Moved, 12, KeyModifiers::NONE),
+            ],
+            ControlFlow::Break(false),
         )?;
         assert!(!stop);
         assert_eq!(
@@ -1310,23 +1287,15 @@ mod tests {
                 )),
             ]
         );
-        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(remaining, 1);
 
-        let queue = RefCell::new(VecDeque::from([
-            mouse(MouseEventKind::Drag(MouseButton::Left), 20, KeyModifiers::NONE),
-            Event::FocusLost,
-            mouse(MouseEventKind::Moved, 21, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Break(false))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                mouse(MouseEventKind::Drag(MouseButton::Left), 20, KeyModifiers::NONE),
+                Event::FocusLost,
+                mouse(MouseEventKind::Moved, 21, KeyModifiers::NONE),
+            ],
+            ControlFlow::Break(false),
         )?;
         assert!(!stop);
         assert_eq!(
@@ -1340,7 +1309,7 @@ mod tests {
                 BatchEvent::Event(Event::FocusLost),
             ]
         );
-        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(remaining, 1);
 
         Ok(())
     }
@@ -1348,37 +1317,29 @@ mod tests {
     #[test]
     fn drain_input_batch_coalesces_wheel_bursts_and_flushes_on_boundaries() -> io::Result<()> {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
-        use std::{cell::RefCell, collections::VecDeque};
 
         let wheel = |kind: MouseEventKind, column: u16, row: u16, modifiers: KeyModifiers| {
             Event::Mouse(MouseEvent { kind, column, row, modifiers })
         };
         let key_a = Event::Key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
 
-        let queue = RefCell::new(VecDeque::from([
-            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 6, 10, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
-            wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
-            key_a.clone(),
-            wheel(MouseEventKind::ScrollDown, 1, 2, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Continue(()))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 5, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 6, 10, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
+                wheel(MouseEventKind::ScrollUp, 6, 10, KeyModifiers::SHIFT),
+                key_a.clone(),
+                wheel(MouseEventKind::ScrollDown, 1, 2, KeyModifiers::NONE),
+            ],
+            ControlFlow::Continue(()),
         )?;
         assert!(!stop);
+        assert_eq!(remaining, 0);
         assert_eq!(
             processed,
             vec![
@@ -1404,22 +1365,14 @@ mod tests {
             ]
         );
 
-        let queue = RefCell::new(VecDeque::from([
-            wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
-            wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
-        ]));
-        let mut processed = Vec::new();
-        let stop = drain_input_batch(
-            16,
-            |_| Ok(!queue.borrow().is_empty()),
-            || queue.borrow_mut().pop_front().ok_or_else(|| io::Error::other("empty")),
-            |event| {
-                processed.push(event);
-                Ok(ControlFlow::Break(false))
-            },
-            || true,
+        let (stop, processed, _, remaining) = run_batch(
+            [
+                wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollDown, 3, 4, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
+                wheel(MouseEventKind::ScrollUp, 3, 5, KeyModifiers::NONE),
+            ],
+            ControlFlow::Break(false),
         )?;
         assert!(!stop);
         assert_eq!(
@@ -1439,7 +1392,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(queue.borrow().len(), 1);
+        assert_eq!(remaining, 1);
         Ok(())
     }
 

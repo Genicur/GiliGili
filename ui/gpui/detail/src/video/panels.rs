@@ -44,12 +44,12 @@ use ui_core::actions::OpenContentLink;
 use ui_core::actions::ShareMessage;
 use ui_kit::gallery::{CardOverlay, VideoCardMenu, VideoCreator};
 use ui_kit::ui::{self, theme::Palette};
+use ui_core::design::finished::MAX_FINISHED_RECOMMENDATIONS;
 use ui_core::detail::CoinChoice;
 
 use super::{
     ActionSite, ActiveLoad, Change, DetailView, OpenPanel, OpenRelated, VideoIdentity,
-    actions::Reaction, button_row, fade_in, finished::MAX_FINISHED_RECOMMENDATIONS,
-    sidebar_action_button, video_icon,
+    actions::Reaction, button_row, fade_in, sidebar_action_button, video_icon,
 };
 use crate::{
     Progress, RelatedAction, SeasonEvent, episodes::SidebarRow, join_metadata,
@@ -900,30 +900,13 @@ impl DetailView {
                 return None;
             }
             let fill = cx.theme().skeleton;
-            let owner = self.card.as_ref().filter(|card| !card.owner.is_empty()).map_or_else(
-                || div().w_24().h_3().rounded_sm().bg(fill),
-                |card| {
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(card.owner.clone())
-                },
-            );
             return Some(
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
                     .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().size(px(28.)).flex_none().rounded_full().bg(fill))
-                            .child(owner),
-                    )
+                    .child(self.loading_owner_row(cx))
                     .child(self.sidebar_intro_title(self.playback_title(), palette))
                     .child(div().w_32().h_3().rounded_sm().bg(fill)),
             );

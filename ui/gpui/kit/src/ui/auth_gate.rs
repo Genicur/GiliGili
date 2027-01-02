@@ -24,10 +24,8 @@ pub enum AuthGateEmptyState {
     Dynamics,
     Messages,
     Mine,
-    History,
     WatchLater,
     Favorites,
-    Subscriptions,
 }
 
 impl AuthGateEmptyState {
@@ -38,10 +36,6 @@ impl AuthGateEmptyState {
         open_login: fn(Purpose, &mut Window, &mut App),
     ) -> Div {
         let accounts = application(cx).accounts().and_then(|store| store.accounts());
-        let scope = match self {
-            Self::History => Purpose::History,
-            _ => Purpose::Main,
-        };
         let (icon, title, subtitle) = match self {
             Self::Dynamics => (
                 IconName::Activity,
@@ -58,23 +52,10 @@ impl AuthGateEmptyState {
                 "登录以管理个人内容",
                 "同步你的观看记录、稍后再看、收藏夹与订阅。",
             ),
-            Self::History if accounts.as_ref().is_ok_and(|accounts| !accounts.is_empty()) => (
-                IconName::ListVideo,
-                "观看记录正在使用游客模式",
-                "切换到已登录账号即可查看 B 站观看记录。",
-            ),
-            Self::History => (
-                IconName::ListVideo,
-                "登录以管理个人内容",
-                "同步你的观看记录、稍后再看、收藏夹与订阅。",
-            ),
             Self::WatchLater => {
                 (IconName::SquarePlay, "登录以查看稍后再看", "同步你添加到稍后再看的视频。")
             }
             Self::Favorites => (IconName::Star, "登录以查看收藏", "同步你的收藏夹和收藏的内容。"),
-            Self::Subscriptions => {
-                (IconName::Bookmark, "登录以查看订阅", "查看你订阅的收藏夹及其更新。")
-            }
         };
         div()
             .flex()
@@ -123,7 +104,7 @@ impl AuthGateEmptyState {
                             .text_color(rgb(palette.muted))
                             .child(subtitle),
                     )
-                    .child(AuthGateActions { page: self, scope, accounts, open_login }),
+                    .child(AuthGateActions { page: self, accounts, open_login }),
             )
             .child(div().h(relative(0.14)).flex_none())
     }
@@ -132,14 +113,12 @@ impl AuthGateEmptyState {
 #[derive(IntoElement)]
 struct AuthGateActions {
     page: AuthGateEmptyState,
-    scope: Purpose,
     accounts: Result<Vec<Account>, String>,
     open_login: fn(Purpose, &mut Window, &mut App),
 }
 
 impl RenderOnce for AuthGateActions {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scope = self.scope;
         let open_login = self.open_login;
         let switch_error =
             window.use_keyed_state(("auth-gate", self.page as usize), cx, |_, _| None::<String>);
@@ -155,7 +134,7 @@ impl RenderOnce for AuthGateActions {
             Ok(accounts) if accounts.is_empty() => (
                 buttons.child(
                     ui::button("auth-gate-login", "登录哔哩哔哩", true)
-                        .on_click(move |_, window, cx| open_login(scope, window, cx)),
+                        .on_click(move |_, window, cx| open_login(Purpose::Main, window, cx)),
                 ),
                 None,
             ),
@@ -171,7 +150,7 @@ impl RenderOnce for AuthGateActions {
                                     let result = application(cx).accounts().and_then(|store| {
                                         AccountChanges::switch(
                                             store.as_ref(),
-                                            Some(scope),
+                                            Some(Purpose::Main),
                                             Identity::Saved(uid),
                                             cx,
                                         )

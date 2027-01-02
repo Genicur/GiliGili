@@ -36,6 +36,18 @@ pub enum Handoff {
     Quit,
 }
 
+pub fn available_package() -> Option<PackageKind> {
+    #[cfg(windows)]
+    if crate::package::portable_root().is_some() {
+        return Some(if cfg!(target_arch = "aarch64") {
+            PackageKind::WindowsPortableArm64
+        } else {
+            PackageKind::WindowsPortableX64
+        });
+    }
+    UpdateTarget::detect().map(|target| target.package_kind())
+}
+
 impl UpdateTarget {
     pub fn detect() -> Option<Self> {
         installed_path().map(Self)
@@ -220,7 +232,7 @@ fn install(target: &Path, package: NamedTempFile) -> Result<Handoff, String> {
 
 #[cfg(windows)]
 fn installed_path() -> Option<PathBuf> {
-    crate::package::require_unpacked().ok()?;
+    crate::package::require_system_integration().ok()?;
     crate::package::registered_exe().map(|(_, path)| path)
 }
 

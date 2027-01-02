@@ -13,6 +13,44 @@ use super::{interpolation, renderer::Renderer};
 const RENDER_RETRY_MIN: Duration = Duration::from_millis(16);
 const RENDER_RETRY_MAX: Duration = Duration::from_millis(500);
 
+fn sample_picture(mpv: &Mpv, gate: &media_output::OutputGate, frame: Frame) -> Frame {
+    let Some(sender) = gate.picture_sender() else {
+        return frame;
+    };
+    let Ok(pts) = mpv.get_property::<f64>("time-pos") else {
+        return frame;
+    };
+    let sample = |pixels: &image::RgbaImage| {
+        if let Some(picture) = media_core::playback::adaptive::Picture::new(
+            pts,
+            pixels.as_raw(),
+            pixels.width(),
+            pixels.height(),
+        ) {
+            let _ = sender.try_send(picture);
+        }
+    };
+    match frame {
+        Frame::Pixels(pixels) => {
+            let pixels = pixels.into_bgra();
+            sample(&pixels);
+            Frame::Pixels(media_output::BgraImage::from_bgra(pixels))
+        }
+        Frame::Shared(ref shared, _) => {
+            #[cfg(target_os = "macos")]
+            {
+                let media_output::SharedFrame::CoreVideo(buffer) = shared;
+                if let Ok(pixels) = buffer.capture_within([128, 128]) {
+                    sample(&pixels.into_bgra());
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = shared;
+            frame
+        }
+    }
+}
+
 struct Geometry {
     viewport: [u32; 2],
     mirrored: bool,
@@ -152,6 +190,8 @@ pub(super) struct DesktopVideo<'r, 'm> {
     geometry: Geometry,
     frames: FrameSchedule,
     retry_delay: Duration,
+    live: Option<media_output::OutputGate>,
+    next_picture: Instant,
 }
 
 impl<'r, 'm> DesktopVideo<'r, 'm> {
@@ -160,6 +200,7 @@ impl<'r, 'm> DesktopVideo<'r, 'm> {
         renderer: &'r mut Option<Renderer<'m>>,
         wake: Arc<Wake>,
         options: &Options,
+        live: Option<media_output::OutputGate>,
     ) -> Self {
         let output = options.output;
         let mode = if options.mode.audio_only() {
@@ -189,6 +230,8 @@ impl<'r, 'm> DesktopVideo<'r, 'm> {
             },
             frames: FrameSchedule::Idle,
             retry_delay: RENDER_RETRY_MIN,
+            live,
+            next_picture: Instant::now(),
         }
     }
 
@@ -450,6 +493,13 @@ impl VideoOutput for DesktopVideo<'_, '_> {
                 self.geometry.viewport,
                 self.geometry.mirrored,
             )?;
+            if let Some(gate) = &self.live
+                && now >= self.next_picture
+                && let Some(picture) = frame.take()
+            {
+                self.next_picture = now + Duration::from_millis(40);
+                frame = Some(sample_picture(self.mpv, gate, picture));
+            }
             if let Some(elapsed) = renderer.take_render_time() {
                 measurements.render_call(elapsed);
             }

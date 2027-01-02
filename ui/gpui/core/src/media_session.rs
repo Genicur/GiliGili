@@ -213,8 +213,8 @@ struct Shared {
     changed: Sender<()>,
     menu_changed: Sender<()>,
     output_changed: Sender<()>,
-    #[cfg(target_os = "macos")]
-    api: app_core::Application,
+    #[cfg(any(target_os = "macos", windows))]
+    api: Option<app_core::Application>,
 }
 
 impl Shared {
@@ -269,9 +269,14 @@ impl Shared {
 }
 
 impl Source for Shared {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn artwork(&self, url: &str) -> Option<Vec<u8>> {
-        self.api.catalog().original_cover(url).ok().map(|bytes| bytes.to_vec())
+        self.api
+            .as_ref()?
+            .catalog()
+            .original_cover(url)
+            .ok()
+            .map(|bytes| bytes.to_vec())
     }
 
     fn snapshot(&self) -> Option<Snapshot> {
@@ -329,7 +334,7 @@ pub fn init(preferences: SystemMedia, cx: &mut App) {
     let (changed, changes) = async_channel::bounded(1);
     let (menu_changed, menu_changes) = async_channel::bounded(1);
     let (output_changed, output_changes) = async_channel::bounded(1);
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let api = crate::services::application(cx);
     cx.set_global(Session {
         shared: Shared {
@@ -337,8 +342,8 @@ pub fn init(preferences: SystemMedia, cx: &mut App) {
             changed,
             menu_changed,
             output_changed,
-            #[cfg(target_os = "macos")]
-            api,
+            #[cfg(any(target_os = "macos", windows))]
+            api: Some(api),
         },
         changes,
         menu_changes,
@@ -457,6 +462,19 @@ pub struct Track {
 }
 
 impl Track {
+    pub fn is_online(&self) -> bool {
+        self.online.is_some()
+    }
+
+    pub fn replace_player(&self, player: &dyn Player) {
+        let mut tracks = self.shared.lock_tracks();
+        if let Some(active) = tracks.by_focus.iter_mut().find(|active| active.id == self.id) {
+            active.audio.set_muted(true);
+            active.audio = player.output_gate();
+            tracks.sync_audio();
+        }
+    }
+
     pub fn update_menu_controls(&self, update: impl FnOnce(&mut MenuControls)) {
         let mut tracks = self.shared.lock_tracks();
         let before = tracks.menu_playback();
@@ -801,6 +819,8 @@ mod tests {
                 changed,
                 menu_changed,
                 output_changed: async_channel::bounded(1).0,
+                #[cfg(windows)]
+                api: None,
             },
             changes,
             menu_changes,

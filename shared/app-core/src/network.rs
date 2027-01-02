@@ -131,6 +131,7 @@ impl ReadContext {
 struct ReadState {
     cancelled: AtomicBool,
     promotion: AtomicU8,
+    interactive: AtomicBool,
     listeners: Mutex<Vec<async_channel::Sender<()>>>,
     parent: Option<Arc<ReadState>>,
 }
@@ -142,7 +143,10 @@ impl ReadState {
     }
 
     fn effective_promotion(&self) -> u8 {
-        let own = self.promotion.load(Ordering::Relaxed);
+        let mut own = self.promotion.load(Ordering::Relaxed);
+        if self.interactive.load(Ordering::Relaxed) {
+            own = own.max(Priority::Interactive as u8);
+        }
         match &self.parent {
             Some(parent) => own.max(parent.effective_promotion()),
             None => own,
@@ -175,6 +179,12 @@ pub struct ReadScope(Arc<ReadState>);
 impl ReadScope {
     pub fn context(&self, priority: Priority) -> ReadContext {
         ReadContext { priority, scope: Some(self.0.clone()) }
+    }
+
+    pub fn set_interactive(&self, active: bool) {
+        if self.0.interactive.swap(active, Ordering::Relaxed) != active {
+            self.0.notify();
+        }
     }
 
     pub fn promote(&self, priority: Priority) {
@@ -534,6 +544,24 @@ mod tests {
                 prop_assert!(ctx.cancelled());
             }
         }
+    }
+
+    #[test]
+    fn temporary_priority_reverts_without_overriding_playback() {
+        let scope = ReadScope::default();
+        let ctx = scope.context(Priority::Background);
+        let (tx, rx) = async_channel::bounded(2);
+        ctx.notify_on_change(&tx);
+        scope.set_interactive(true);
+        assert_eq!(ctx.effective_priority(), Priority::Interactive);
+        assert!(rx.try_recv().is_ok());
+        scope.set_interactive(false);
+        assert_eq!(ctx.effective_priority(), Priority::Background);
+        assert!(rx.try_recv().is_ok());
+        scope.set_interactive(true);
+        scope.promote(Priority::Playback);
+        scope.set_interactive(false);
+        assert_eq!(ctx.effective_priority(), Priority::Playback);
     }
 
     #[test]

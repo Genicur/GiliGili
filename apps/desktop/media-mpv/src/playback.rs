@@ -32,6 +32,8 @@ use session::{SessionSlot, Sessions};
 use video::DesktopVideo;
 
 const VIDEO_RENDER_LEAD: Duration = Duration::from_millis(30);
+#[cfg(target_os = "macos")]
+const LIVE_DECODE_GRACE: Duration = Duration::from_secs(15);
 const PREVIEW_READ_AHEAD: Duration = media_core::playback::Buffer::STARTUP_READ_AHEAD;
 type ComponentDownload = dyn Fn(&str, &str) -> Result<Box<dyn io::Read>, String> + Send + Sync;
 
@@ -41,6 +43,7 @@ pub struct MpvBackend {
     component_download: Option<Box<ComponentDownload>>,
     sessions: Sessions,
     previews: Sessions,
+    alternatives: Sessions,
     #[cfg(test)]
     hidden_disable_delay: Option<Duration>,
 }
@@ -115,6 +118,12 @@ impl WorkerConfig {
     }
 }
 
+enum StartKind<'a> {
+    Main,
+    Preview,
+    Alternative(&'a OutputGate),
+}
+
 struct MpvPlayer {
     reporter: Arc<Reporter>,
     commands: mpsc::Sender<Command>,
@@ -148,7 +157,7 @@ impl MpvBackend {
 
     fn start_in(
         &self,
-        preview: bool,
+        kind: StartKind<'_>,
         media: Source,
         title: String,
         mut options: Options,
@@ -157,6 +166,7 @@ impl MpvBackend {
         if let Some(trace) = options.startup_trace {
             trace.mark(StartupStage::BackendStarted);
         }
+        let preview = matches!(kind, StartKind::Preview);
         let allow_interpolation = !preview && options.mode == Mode::Video;
         if !allow_interpolation {
             options.output.interpolation = Default::default();
@@ -175,8 +185,23 @@ impl MpvBackend {
             ..WorkerConfig::online(&options, user_agent)
         };
         let can_switch = !preview && options.mode == Mode::Video && media.can_switch_audio_only();
-        let sessions = if preview { &self.previews } else { &self.sessions };
-        let slot = sessions.get(options.window_id);
+        let id = options.window_id;
+        let slot = match kind {
+            StartKind::Main => self.sessions.get(id),
+            StartKind::Preview => self.previews.get(id),
+            StartKind::Alternative(current) => {
+                gate.set_muted(true);
+                let primary = self.sessions.get(id);
+                let alternate = self.alternatives.get(id);
+                if primary.owns_gate(current) {
+                    alternate
+                } else if alternate.owns_gate(current) {
+                    primary
+                } else {
+                    return Err(io::ErrorKind::NotConnected.into());
+                }
+            }
+        };
         let worker = slot.dispatch(
             config,
             Some(Job {
@@ -237,7 +262,18 @@ impl Backend for MpvBackend {
         options: Options,
         user_agent: &'static str,
     ) -> io::Result<(Box<dyn Player>, Updates)> {
-        self.start_in(false, media, title, options, user_agent)
+        self.start_in(StartKind::Main, media, title, options, user_agent)
+    }
+
+    fn start_alternative(
+        &self,
+        current: &OutputGate,
+        media: Source,
+        title: String,
+        options: Options,
+        user_agent: &'static str,
+    ) -> io::Result<(Box<dyn Player>, Updates)> {
+        self.start_in(StartKind::Alternative(current), media, title, options, user_agent)
     }
 
     fn start_preview(
@@ -247,7 +283,7 @@ impl Backend for MpvBackend {
         options: Options,
         user_agent: &'static str,
     ) -> io::Result<(Box<dyn Player>, Updates)> {
-        self.start_in(true, media, title, options, user_agent)
+        self.start_in(StartKind::Preview, media, title, options, user_agent)
     }
 
     fn prepare_vtt(&self, text: &str) -> io::Result<SubtitleFile> {
@@ -259,6 +295,7 @@ impl Backend for MpvBackend {
     fn wait_for_stopped_players(&self) {
         self.sessions.wait_for_stopped();
         self.previews.wait_for_stopped();
+        self.alternatives.wait_for_stopped();
     }
 }
 
@@ -369,6 +406,10 @@ fn run(slot: &SessionSlot, config: WorkerConfig) -> Result<(), String> {
         trace.mark(StartupStage::MpvConfigured);
     }
     let mut session = media_mpv::Session::new(&mpv, 0., user_agent)?;
+    #[cfg(target_os = "macos")]
+    if live && !config.preview {
+        session.set_hidden_disable_delay(LIVE_DECODE_GRACE);
+    }
     #[cfg(test)]
     if let Some(delay) = hidden_disable_delay {
         session.set_hidden_disable_delay(delay);
@@ -397,6 +438,8 @@ fn run(slot: &SessionSlot, config: WorkerConfig) -> Result<(), String> {
             0.
         };
         session.set_gain(gain);
+        let live =
+            matches!(job.options.mode, Mode::Live { audio_only: false }).then(|| job.gate.clone());
         session.play(job, |options, wake| {
             if !options.mode.audio_only() && renderer.is_none() {
                 *renderer = Some(Renderer::new(
@@ -406,7 +449,7 @@ fn run(slot: &SessionSlot, config: WorkerConfig) -> Result<(), String> {
                     target.as_ref(),
                 )?);
             }
-            Ok(DesktopVideo::new(&mpv, renderer, wake, options))
+            Ok(DesktopVideo::new(&mpv, renderer, wake, options, live))
         })?;
         #[cfg(test)]
         slot.record_last_gain(tests::applied_gain(&mpv));

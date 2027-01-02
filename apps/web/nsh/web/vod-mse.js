@@ -556,7 +556,7 @@ export function captureVideoSnapshot(video, container) {
   return { clear };
 }
 
-function concatBytes(parts) {
+export function concatBytes(parts) {
   let total = 0;
   for (const part of parts) total += part.byteLength;
   const out = new Uint8Array(total);
@@ -707,7 +707,7 @@ async function fetchDashHeader(candidates, startIdx, signal, onRetry) {
   return { mseEligible: false, candidateIndex: activeIdx };
 }
 
-function createBufferQueue(mediaSource, sourceBuffer) {
+export function createBufferQueue(mediaSource, sourceBuffer) {
   const queue = [];
   let running = false;
   let aborted = false;
@@ -793,10 +793,16 @@ export async function createVodMsePlayer({
   audioCandidates = [],
   initialPositionSec = 0,
   audioDelayMs = 0,
+  signal,
   onStats,
   onError,
   onCandidateChange,
 }) {
+  const isAborted = () => Boolean(signal?.aborted);
+  if (isAborted()) {
+    return { ok: false, reason: "Aborted" };
+  }
+
   const { Ctor, isManaged } = getMediaSourceConstructor();
   if (!Ctor) {
     return { ok: false, reason: "MSE unsupported" };
@@ -813,123 +819,244 @@ export async function createVodMsePlayer({
   let videoCandidateIdx = 0;
   let audioCandidateIdx = 0;
   const initController = new AbortController();
+  const onExternalAbort = () => {
+    initController.abort();
+  };
+  signal?.addEventListener("abort", onExternalAbort, { once: true });
+  const detachExternalAbort = () => {
+    signal?.removeEventListener("abort", onExternalAbort);
+  };
 
   let videoHeader = null;
   let audioHeader = null;
-  try {
-    const tasks = [];
-    if (hasVideo) {
-      tasks.push(
-        fetchDashHeader(videoCandidates, 0, initController.signal, (nextIdx) => {
-          retries += 1;
-          videoCandidateIdx = nextIdx;
-          onCandidateChange?.(nextIdx, retries);
-        }).then((h) => {
-          videoHeader = h;
-          videoCandidateIdx = h.candidateIndex;
-        }),
-      );
-    }
-    if (hasAudio) {
-      tasks.push(
-        fetchDashHeader(audioCandidates, 0, initController.signal, () => {
-          retries += 1;
-        }).then((h) => {
-          audioHeader = h;
-          audioCandidateIdx = h.candidateIndex;
-        }),
-      );
-    }
-    await Promise.all(tasks);
-  } catch (err) {
-    if (err && err.name === "AbortError") {
-      return { ok: false, reason: "Aborted" };
-    }
-    return { ok: false, reason: String(err?.message ?? err) };
-  }
-
-  if (destroyed) return { ok: false, reason: "Destroyed" };
-  if (hasVideo && (!videoHeader || !videoHeader.mseEligible)) {
-    return { ok: false, reason: "Video not fragmented DASH with sidx" };
-  }
-  if (hasAudio && (!audioHeader || !audioHeader.mseEligible)) {
-    return { ok: false, reason: "Audio not fragmented DASH with sidx" };
-  }
-
-  const videoMime = videoHeader?.codecInfo?.mime || "";
-  const audioMime = audioHeader?.codecInfo?.mime || "";
-
-  if (hasVideo && !Ctor.isTypeSupported(videoMime)) {
-    return { ok: false, reason: `Unsupported video MIME ${videoMime}` };
-  }
-  if (hasAudio && !Ctor.isTypeSupported(audioMime)) {
-    return { ok: false, reason: `Unsupported audio MIME ${audioMime}` };
-  }
-
-  const mediaSource = new Ctor();
-  if (isManaged) {
-    video.disableRemotePlayback = true;
-  }
-  const objectUrl = URL.createObjectURL(mediaSource);
-
-  const openPromise = new Promise((resolve, reject) => {
-    const onOpen = () => {
-      mediaSource.removeEventListener("sourceopen", onOpen);
-      mediaSource.removeEventListener("error", onErr);
-      resolve();
-    };
-    const onErr = () => {
-      mediaSource.removeEventListener("sourceopen", onOpen);
-      mediaSource.removeEventListener("error", onErr);
-      reject(new Error("MediaSource failed to open"));
-    };
-    mediaSource.addEventListener("sourceopen", onOpen);
-    mediaSource.addEventListener("error", onErr);
-  });
-
-  video.src = objectUrl;
-  try {
-    await openPromise;
-  } catch (err) {
-    URL.revokeObjectURL(objectUrl);
-    return { ok: false, reason: String(err?.message ?? err) };
-  }
-
-  if (destroyed || mediaSource.readyState !== "open") {
-    URL.revokeObjectURL(objectUrl);
-    return { ok: false, reason: "Destroyed during sourceopen" };
-  }
-
+  let mediaSource = null;
+  let objectUrl = "";
   let videoSb = null;
   let audioSb = null;
   let videoQueue = null;
   let audioQueue = null;
+  let totalDuration = 0;
+  let currentDelayMs = clampAudioDelayMs(audioDelayMs);
+
+  const cleanupInitResources = () => {
+    videoQueue?.clearAndAbort();
+    audioQueue?.clearAndAbort();
+    videoQueue?.destroy();
+    audioQueue?.destroy();
+    try {
+      if (mediaSource && mediaSource.readyState === "open") {
+        mediaSource.endOfStream();
+      }
+    } catch {}
+    try {
+      if (objectUrl && video.src === objectUrl) {
+        video.pause?.();
+        video.removeAttribute?.("src");
+        video.load?.();
+      }
+    } catch {}
+    if (objectUrl) {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {}
+      objectUrl = "";
+    }
+  };
 
   try {
-    if (hasVideo) {
-      videoSb = mediaSource.addSourceBuffer(videoMime);
-      videoQueue = createBufferQueue(mediaSource, videoSb);
-    }
-    if (hasAudio) {
-      audioSb = mediaSource.addSourceBuffer(audioMime);
-      audioQueue = createBufferQueue(mediaSource, audioSb);
-    }
-  } catch (err) {
-    URL.revokeObjectURL(objectUrl);
-    return { ok: false, reason: String(err?.message ?? err) };
-  }
-
-  const totalDuration = Math.max(
-    videoHeader?.sidx?.totalDurationSec || 0,
-    audioHeader?.sidx?.totalDurationSec || 0,
-  );
-  if (totalDuration > 0 && mediaSource.readyState === "open") {
     try {
-      mediaSource.duration = totalDuration;
-    } catch {}
+      const tasks = [];
+      if (hasVideo) {
+        tasks.push(
+          fetchDashHeader(videoCandidates, 0, initController.signal, (nextIdx) => {
+            retries += 1;
+            videoCandidateIdx = nextIdx;
+            onCandidateChange?.(nextIdx, retries);
+          }).then((h) => {
+            videoHeader = h;
+            videoCandidateIdx = h.candidateIndex;
+          }),
+        );
+      }
+      if (hasAudio) {
+        tasks.push(
+          fetchDashHeader(audioCandidates, 0, initController.signal, () => {
+            retries += 1;
+          }).then((h) => {
+            audioHeader = h;
+            audioCandidateIdx = h.candidateIndex;
+          }),
+        );
+      }
+      await Promise.all(tasks);
+    } catch (err) {
+      initController.abort();
+      if (isAborted() || (err && err.name === "AbortError")) {
+        return { ok: false, reason: "Aborted" };
+      }
+      return { ok: false, reason: String(err?.message ?? err) };
+    }
+
+    if (isAborted()) {
+      return { ok: false, reason: "Aborted" };
+    }
+    if (hasVideo && (!videoHeader || !videoHeader.mseEligible)) {
+      return { ok: false, reason: "Video not fragmented DASH with sidx" };
+    }
+    if (hasAudio && (!audioHeader || !audioHeader.mseEligible)) {
+      return { ok: false, reason: "Audio not fragmented DASH with sidx" };
+    }
+
+    const videoMime = videoHeader?.codecInfo?.mime || "";
+    const audioMime = audioHeader?.codecInfo?.mime || "";
+
+    if (hasVideo && !Ctor.isTypeSupported(videoMime)) {
+      return { ok: false, reason: `Unsupported video MIME ${videoMime}` };
+    }
+    if (hasAudio && !Ctor.isTypeSupported(audioMime)) {
+      return { ok: false, reason: `Unsupported audio MIME ${audioMime}` };
+    }
+
+    mediaSource = new Ctor();
+    if (isManaged) {
+      video.disableRemotePlayback = true;
+    }
+    objectUrl = URL.createObjectURL(mediaSource);
+
+    const openPromise = new Promise((resolve, reject) => {
+      if (isAborted()) {
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+        return;
+      }
+      const cleanupListeners = () => {
+        mediaSource.removeEventListener("sourceopen", onOpen);
+        mediaSource.removeEventListener("error", onErr);
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onOpen = () => {
+        cleanupListeners();
+        resolve();
+      };
+      const onErr = () => {
+        cleanupListeners();
+        reject(new Error("MediaSource failed to open"));
+      };
+      const onAbort = () => {
+        cleanupListeners();
+        reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+      };
+      mediaSource.addEventListener("sourceopen", onOpen);
+      mediaSource.addEventListener("error", onErr);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+
+    video.src = objectUrl;
+    try {
+      await openPromise;
+    } catch (err) {
+      cleanupInitResources();
+      if (isAborted() || (err && err.name === "AbortError")) {
+        return { ok: false, reason: "Aborted" };
+      }
+      return { ok: false, reason: String(err?.message ?? err) };
+    }
+
+    if (isAborted()) {
+      cleanupInitResources();
+      return { ok: false, reason: "Aborted" };
+    }
+    if (mediaSource.readyState !== "open") {
+      cleanupInitResources();
+      return { ok: false, reason: "MediaSource closed before setup" };
+    }
+
+    try {
+      if (hasVideo) {
+        videoSb = mediaSource.addSourceBuffer(videoMime);
+        videoQueue = createBufferQueue(mediaSource, videoSb);
+      }
+      if (hasAudio) {
+        audioSb = mediaSource.addSourceBuffer(audioMime);
+        audioQueue = createBufferQueue(mediaSource, audioSb);
+      }
+    } catch (err) {
+      cleanupInitResources();
+      return { ok: false, reason: String(err?.message ?? err) };
+    }
+
+    totalDuration = Math.max(
+      videoHeader?.sidx?.totalDurationSec || 0,
+      audioHeader?.sidx?.totalDurationSec || 0,
+    );
+    if (totalDuration > 0 && mediaSource.readyState === "open") {
+      try {
+        mediaSource.duration = totalDuration;
+      } catch {}
+    }
+
+    try {
+      const initOps = [];
+      if (videoQueue && videoHeader) {
+        initOps.push(
+          videoQueue.enqueue((sb) => {
+            sb.appendBuffer(videoHeader.initBytes);
+          }),
+        );
+      }
+      if (audioQueue && audioHeader) {
+        initOps.push(
+          audioQueue.enqueue((sb) => {
+            if (currentDelayMs !== 0) {
+              try {
+                sb.timestampOffset = currentDelayMs / 1000;
+              } catch {}
+            }
+            sb.appendBuffer(audioHeader.initBytes);
+          }),
+        );
+      }
+      const initAll = Promise.all(initOps);
+      if (signal) {
+        initAll.catch(() => {});
+        await new Promise((resolve, reject) => {
+          if (isAborted()) {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+            return;
+          }
+          const onAbort = () => {
+            reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          initAll.then(
+            (val) => {
+              signal.removeEventListener("abort", onAbort);
+              resolve(val);
+            },
+            (err) => {
+              signal.removeEventListener("abort", onAbort);
+              reject(err);
+            },
+          );
+        });
+      } else {
+        await initAll;
+      }
+    } catch (err) {
+      cleanupInitResources();
+      if (isAborted() || (err && err.name === "AbortError")) {
+        return { ok: false, reason: "Aborted" };
+      }
+      return { ok: false, reason: String(err?.message ?? err) };
+    }
+
+    if (isAborted()) {
+      cleanupInitResources();
+      return { ok: false, reason: "Aborted" };
+    }
+  } finally {
+    detachExternalAbort();
   }
 
-  let currentDelayMs = clampAudioDelayMs(audioDelayMs);
   let seekGen = 0;
   let lastSeekTarget = -1;
   let lastSeekAt = 0;
@@ -963,33 +1090,6 @@ export async function createVodMsePlayer({
       retries,
     });
   };
-
-  try {
-    const initOps = [];
-    if (videoQueue && videoHeader) {
-      initOps.push(
-        videoQueue.enqueue((sb) => {
-          sb.appendBuffer(videoHeader.initBytes);
-        }),
-      );
-    }
-    if (audioQueue && audioHeader) {
-      initOps.push(
-        audioQueue.enqueue((sb) => {
-          if (currentDelayMs !== 0) {
-            try {
-              sb.timestampOffset = currentDelayMs / 1000;
-            } catch {}
-          }
-          sb.appendBuffer(audioHeader.initBytes);
-        }),
-      );
-    }
-    await Promise.all(initOps);
-  } catch (err) {
-    URL.revokeObjectURL(objectUrl);
-    return { ok: false, reason: String(err?.message ?? err) };
-  }
 
   if (initialPositionSec > 0) {
     try {
@@ -1268,9 +1368,11 @@ export async function createVodMsePlayer({
         }
       } catch {}
       try {
-        video.pause();
-        video.removeAttribute("src");
-        video.load();
+        if (objectUrl && video.src === objectUrl) {
+          video.pause();
+          video.removeAttribute("src");
+          video.load();
+        }
       } catch {}
       try {
         URL.revokeObjectURL(objectUrl);

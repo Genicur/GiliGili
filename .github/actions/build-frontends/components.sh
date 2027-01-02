@@ -72,7 +72,9 @@ package() {
       codesign --verify --strict "$binary"
     fi
     mkdir -p "$dir"
-    pin=$(cargo run --quiet --profile ci --locked -p xtask -- pack-frontend "$binary" "$dir/$name" | tr -d '\r')
+    local packaging=(scripts/packaging)
+    if [[ $RUNNER_OS == Windows ]]; then packaging=(python -B -m tools.packaging); fi
+    pin=$("${packaging[@]}" pack-frontend "$binary" "$dir/$name" | tr -d '\r')
     echo "$key $pin" > "$dir/pin"
     valid_package "$dir" "$name" "$key"
   fi

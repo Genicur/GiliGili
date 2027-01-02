@@ -146,7 +146,7 @@ impl Player {
                                                 })
                                                 .bg(move || {
                                                     if focused() {
-                                                        tokens::FOCUS_FILL.rgba()
+                                                        tokens::FOCUS_SURFACE.rgba()
                                                     } else if row().is_some_and(|r| {
                                                         matches!(r.pick, Pick::Follow(_))
                                                     }) {

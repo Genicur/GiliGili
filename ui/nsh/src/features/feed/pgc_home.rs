@@ -730,49 +730,7 @@ pub(super) fn position(b: Browser, index: usize) -> usize {
         .unwrap_or_default()
 }
 
-fn chip(name: String, selected: bool, press: impl Fn() + 'static) -> View {
-    view()
-        .flex_none()
-        .h(px(44.))
-        .justify_center()
-        .role(AccessibilityRole::Button)
-        .accessibility_state(move || selection(selected))
-        .label(name.clone())
-        .on_press(press)
-        .active(|v| v.opacity(0.6))
-        .child(
-            view()
-                .rounded(px(tokens::radius::SM))
-                .px(px(9.))
-                .py(px(5.))
-                .bg(move || {
-                    if selected {
-                        tokens::active_fill_rgba()
-                    } else {
-                        tokens::transparent()
-                    }
-                })
-                .child(label(
-                    name,
-                    14.,
-                    if selected {
-                        tokens::ACCENT
-                    } else {
-                        tokens::MUTED
-                    },
-                )),
-        )
-}
-
-fn icon_action(
-    b: Browser,
-    glyph: &'static str,
-    name: &'static str,
-    press: impl Fn() + 'static,
-) -> View {
-    crate::kit::controls::icon_button(b.shell.ui_ctx, glyph, name, || false, || false, press)
-        .opacity(0.7)
-}
+use modular::{chip, icon_action};
 
 fn shortcuts(b: Browser) -> View {
     let home = b.pgc_home;
@@ -1020,17 +978,7 @@ fn notice(b: Browser, index: Option<usize>) -> View {
         });
         if status == Some(Status::Pending) || status.is_none() && b.load.with(FeedLoad::is_loading)
         {
-            let geo = b.geometry.get();
-            let paged = b.in_home_pager();
-            return view()
-                .flex_row()
-                .gap(px(geo.spacing))
-                .pb(px(geo.spacing))
-                .children((0..geo.columns).map(|_| {
-                    view()
-                        .w(px(geo.width))
-                        .child(geo.metrics.skeleton(false, paged))
-                }));
+            return modular::skeleton_row(b);
         }
         if status.is_none() && b.rows.with(|r| r.pgc_discovery.is_none()) {
             let error = b.load.with(|l| l.error().map(str::to_owned));
@@ -1099,22 +1047,7 @@ pub(super) fn line(b: Browser, at: Position, lines: Memo<Vec<Line>>, preview: bo
             }
             Line::Heading(i) => heading(b, i),
             Line::Notice(i, _) => notice(b, i),
-            Line::Cards(start, n) => {
-                let geo = b.geometry.get();
-                view()
-                    .w_full()
-                    .flex_row()
-                    .gap(px(geo.spacing))
-                    .pb(px(geo.spacing))
-                    .children((start..start + n).map(|idx| {
-                        view().w(px(geo.width)).child(b.video_card(
-                            move || idx,
-                            None,
-                            false,
-                            preview,
-                        ))
-                    }))
-            }
+            Line::Cards(start, n) => modular::cards_row(b, start, n, preview),
         })
     }))
 }
@@ -1333,6 +1266,10 @@ mod tests {
                         .test_id("pgc-window")
                         .child(text(format!("pgc-window:{window}")))
                 }))
+                .child(when(
+                    move || b.pgc_home.saving.get(),
+                    || view().test_id("pgc-saving"),
+                ))
                 .child(b.phone_workspace())
                 .child(dynamic(move || {
                     b.sheet.get().map(|sheet| match sheet {
@@ -1441,6 +1378,7 @@ mod tests {
                     .is_some_and(|n| n.bounds.size.height.0 > 130. && n.bounds.size.width.0 < 140.)
             },
         )?;
+        ui.wait_for_gone("id:pgc-saving", std::time::Duration::from_secs(2))?;
         ui.press("id:continue-style-toggle")?;
         ui.wait_until(
             "compact mode restored",

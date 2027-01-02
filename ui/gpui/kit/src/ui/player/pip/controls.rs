@@ -193,7 +193,9 @@ impl<T: PipSource> MiniPlayer<T> {
                 Self::control(
                     cx,
                     "pin-pip",
-                    IconName::Pin,
+                    Icon::new(IconName::Pin).when(self.pinned, |icon| {
+                        icon.rotate(gpui_kit::radians(-std::f32::consts::FRAC_PI_4))
+                    }),
                     if self.pinned { "取消置顶" } else { "置顶" },
                     !self.pinned,
                 )

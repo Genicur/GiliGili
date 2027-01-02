@@ -104,9 +104,51 @@ pub(crate) fn invalidate_following(app: &Application, uid: NonZeroU64) {
     snapshots::live_following(uid).remove(app.snapshots());
 }
 
+#[derive(Clone, PartialEq)]
+pub struct TimelineHead {
+    uid: NonZeroU64,
+    baseline: String,
+    revision: u64,
+}
+
+impl TimelineHead {
+    pub fn remember(self, app: &Application) -> Result<(), RequestError> {
+        app.verify_reader(Purpose::Main, Identity::Saved(self.uid))?;
+        snapshots::dynamic_feed_baseline(self.uid).write_at(
+            app.snapshots(),
+            self.revision,
+            &self.baseline,
+        );
+        Ok(())
+    }
+
+    pub fn updates(app: &Application, seen: Option<Self>) -> Result<Option<u64>, RequestError> {
+        let account = app.playback_account_for(Purpose::Main)?;
+        let (Some(uid), Some(cookie)) = (account.uid, account.cookie.as_ref()) else {
+            return Ok(None);
+        };
+        let baseline = match seen {
+            Some(head) if head.uid == uid => Some(head.baseline),
+            Some(_) => return Ok(None),
+            None => snapshots::dynamic_feed_baseline(uid)
+                .read(app.snapshots())
+                .into_value(),
+        };
+        let Some(baseline) = baseline else {
+            return Ok(None);
+        };
+        let count =
+            app.dynamic_feed()
+                .dynamic_feed_update_count(Source::All, &baseline, Some(cookie))?;
+        app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
+        Ok(count)
+    }
+}
+
 pub struct Authors {
     uid: NonZeroU64,
     page: dynamics::Page<dynamics::FollowedAuthor>,
+    rooms: Option<Vec<crate::live::LiveRoomCard>>,
 }
 
 impl Authors {
@@ -117,7 +159,14 @@ impl Authors {
             .ok_or_else(sign_in)?;
         let (cached, refresh) =
             SnapshotLoad::Open.plan(|| snapshots::followed_authors(uid).read(app.snapshots()));
-        Ok((cached.map(|page| Self { uid, page }), refresh))
+        Ok((
+            cached.map(|page| Self {
+                uid,
+                page,
+                rooms: None,
+            }),
+            refresh,
+        ))
     }
 
     pub fn fetch(app: &Application) -> Result<Self, RequestError> {
@@ -125,14 +174,18 @@ impl Authors {
         let uid = account.uid.ok_or_else(sign_in)?;
         let cookie = account.cookie.as_ref().ok_or_else(sign_in)?;
         let revision = app.snapshots().revision();
-        let page = app.dynamic_feed().dynamic_followed(None, Some(cookie))?;
+        let portal = app.dynamic_feed().dynamic_portal(Some(cookie))?;
         app.verify_reader(Purpose::Main, Identity::Saved(uid))?;
-        snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &page);
-        Ok(Self { uid, page })
+        snapshots::followed_authors(uid).write_at(app.snapshots(), revision, &portal.authors);
+        Ok(Self {
+            uid,
+            page: portal.authors,
+            rooms: portal.rooms,
+        })
     }
 
     pub fn preview(&self) -> FollowingStrip {
-        strip_authors(self.page.clone(), &[])
+        strip_authors(self.page.clone(), self.rooms.as_deref().unwrap_or_default())
     }
 
     pub fn with_live(
@@ -143,6 +196,9 @@ impl Authors {
         let account = app.playback_account_for(Purpose::Main)?;
         if account.uid != Some(self.uid) {
             return Err(sign_in());
+        }
+        if let Some(rooms) = self.rooms {
+            return Ok(strip_authors(self.page, &rooms));
         }
         let mode = if refresh {
             SnapshotLoad::Refresh
@@ -642,31 +698,24 @@ pub fn apply_reservation_update(reservation: &mut Reservation, update: &Reservat
     }
 }
 
-const MAX_UPLOAD_PICTURE_BYTES: usize = 20 * 1024 * 1024;
-
 pub fn validate_upload_picture(bytes: &[u8]) -> Result<&'static str, RequestError> {
     if bytes.is_empty() {
         return Err(RequestError::Unavailable("图片文件为空。".into()));
     }
-    if bytes.len() > MAX_UPLOAD_PICTURE_BYTES {
+    if bytes.len() > crate::messages::MAX_IMAGE_BYTES {
         return Err(RequestError::Unavailable(
             "单张图片大小不能超过 20 MiB。".into(),
         ));
     }
-    let format = image::guess_format(bytes)
-        .map_err(|_| RequestError::Unavailable("仅支持 PNG、JPG、GIF 或 WebP 图片。".into()))?;
-    let ext = match format {
-        image::ImageFormat::Png => ".png",
-        image::ImageFormat::Jpeg => ".jpg",
-        image::ImageFormat::Gif => ".gif",
-        image::ImageFormat::WebP => ".webp",
-        _ => {
-            return Err(RequestError::Unavailable(
-                "仅支持 PNG、JPG、GIF 或 WebP 图片。".into(),
-            ));
-        }
-    };
-    Ok(ext)
+    match image::guess_format(bytes) {
+        Ok(image::ImageFormat::Png) => Ok(".png"),
+        Ok(image::ImageFormat::Jpeg) => Ok(".jpg"),
+        Ok(image::ImageFormat::Gif) => Ok(".gif"),
+        Ok(image::ImageFormat::WebP) => Ok(".webp"),
+        _ => Err(RequestError::Unavailable(
+            "仅支持 PNG、JPG、GIF 或 WebP 图片。".into(),
+        )),
+    }
 }
 
 pub fn upload_picture_bytes(app: &Application, bytes: &[u8]) -> Result<Picture, RequestError> {
@@ -850,6 +899,7 @@ pub fn load_with_mode(
     let mut offset = position.map(|p| p.offset.clone());
     let mut items = vec![];
     let mut stale = false;
+    let mut timeline_head = None;
     for attempt in 0..3 {
         let next =
             match stream {
@@ -915,6 +965,16 @@ pub fn load_with_mode(
                         } else {
                             let page = api.dynamic_feed(source, None, cookie)?;
                             app.verify_reader(Purpose::Main, identity)?;
+                            if source == Source::All
+                                && let Some(uid) = reader
+                                && let Some(baseline) = page.update_baseline.clone()
+                            {
+                                timeline_head = Some(TimelineHead {
+                                    uid,
+                                    baseline,
+                                    revision,
+                                });
+                            }
                             snapshot.write_at(app.snapshots(), revision, &page);
                             page
                         }
@@ -948,15 +1008,9 @@ pub fn load_with_mode(
             break;
         }
     }
-    Ok(loaded(
-        identity,
-        stream,
-        items,
-        order,
-        page_number,
-        offset,
-        stale,
-    ))
+    let mut result = loaded(identity, stream, items, order, page_number, offset, stale);
+    result.timeline_head = timeline_head;
+    Ok(result)
 }
 
 fn post_cards(
@@ -1071,7 +1125,11 @@ mod tests {
             person: Person {
                 id: NonZeroU64::new(uid).unwrap(),
                 name: "同名".into(),
-                avatar: Some("https://example.invalid/avatar.jpg".into()),
+                avatar: match uid {
+                    1 => Some("https://example.invalid/avatar.jpg".into()),
+                    3 => None,
+                    _ => Some(format!("https://i0.hdslb.com/bfs/face/up-{uid}.jpg")),
+                },
             },
             has_update: uid == 2 || uid == 99,
             room: None,
@@ -1081,6 +1139,7 @@ mod tests {
             title: String::new(),
             streamer_id: NonZeroU64::new(uid),
             streamer: Some("同名".into()),
+            streamer_avatar: Some(format!("https://i0.hdslb.com/bfs/face/live-{uid}.jpg")),
             area: None,
             cover: None,
             first_frame: None,
@@ -1095,10 +1154,15 @@ mod tests {
         assert!(!strip.has_more);
         let authors = strip.authors;
         assert_eq!(authors.len(), 3);
-        assert!(authors.iter().all(|author| author.avatar.is_none()));
+        let avatar = |name: &str| {
+            crate::rich::thumbnail(&format!("https://i0.hdslb.com/bfs/face/{name}.jpg"), 128)
+                .unwrap()
+        };
+        assert_eq!(authors[0].avatar, Some(avatar("live-3")));
         assert_eq!(authors[0].room, NonZeroU64::new(13));
         assert!(authors[1].has_update && authors[1].room.is_none());
         assert_eq!(authors[2].id, NonZeroU64::MIN);
+        assert!(authors[2].avatar.is_none());
 
         let rooms = app_core::live_browse::followed_rooms(|number| {
             let rooms = match number.get() {
@@ -1115,7 +1179,9 @@ mod tests {
         assert!(strip.has_more);
         assert_eq!(strip.authors.len(), 32);
         assert_eq!(strip.authors[0].room, NonZeroU64::new(110));
+        assert_eq!(strip.authors[0].avatar, Some(avatar("up-100")));
         assert_eq!(strip.authors[1].room, NonZeroU64::new(111));
+        assert_eq!(strip.authors[1].avatar, Some(avatar("live-101")));
         assert_eq!(strip.authors[2].id.get(), 2);
         assert_eq!(strip.authors[3].id.get(), 99);
         assert_eq!(strip.authors[4].id.get(), 1);

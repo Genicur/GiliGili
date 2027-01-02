@@ -89,6 +89,9 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final ExecutorService SCREENSHOT_IO = Executors.newSingleThreadExecutor();
     private final Runnable progress = this::tick;
+    private final Runnable meterTick = this::sampleLevel;
+    private boolean metering;
+    private PcmMeter pcmMeter;
     private final Runnable releasePaused = this::onHostPause;
     enum StopAction { PAUSE_ACTIVE_LISTENING, RELEASE }
     enum HostVisibility { FOREGROUND, PIP, BACKGROUND_LISTENING, HIDDEN }
@@ -127,6 +130,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         boolean muted;
         boolean firstFrame;
         boolean audioReady;
+        boolean meterRequested;
         boolean desiredPlaying;
 
         MediaSession(Source source, long identity, boolean visible) {
@@ -418,6 +422,13 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                         if (listening != null) listening.metadataChanged();
                     });
                 });
+                return;
+            }
+            case "audioMeter", "stopAudioMeter" -> {
+                if (source.audioOnly() && args instanceof Number id && id.longValue() == source.id) {
+                    media.meterRequested = name.equals("audioMeter");
+                    updateMeter();
+                }
                 return;
             }
             case "backgroundAudio" -> {
@@ -972,6 +983,43 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         emit();
     }
 
+    private boolean meterActive() {
+        return media != null && media.meterRequested && attached && inForeground(hostVisibility)
+                && !media.muted && volume > 0 && activePlayer() != null && activePlayer().isPlaying();
+    }
+
+    private void updateMeter() {
+        if (!meterActive()) {
+            stopMeter();
+        } else if (!metering) {
+            metering = true;
+            if (pcmMeter != null) pcmMeter.enabled = true;
+            sampleLevel();
+        }
+    }
+
+    private void stopMeter() {
+        if (!metering) return;
+        metering = false;
+        handler.removeCallbacks(meterTick);
+        if (activePlayer() instanceof MpvPlayer mpv) mpv.readLevel(false);
+        if (pcmMeter != null) pcmMeter.stop();
+    }
+
+    private void sampleLevel() {
+        if (!meterActive()) {
+            stopMeter();
+            return;
+        }
+        if (activePlayer() instanceof MpvPlayer mpv) {
+            float level = mpv.readLevel(true);
+            if (level >= 0) events.emit("audioLevel", Map.of("id", media.source.id, "level", level));
+        } else if (pcmMeter != null) {
+            events.emit("audioLevel", Map.of("id", media.source.id, "rms", pcmMeter.read()));
+        }
+        if (metering) handler.postDelayed(meterTick, 42);
+    }
+
     private void openPlayer(long liveDeadline) {
         if (!canOpen(playback.kind()) || media == null || !inForeground(hostVisibility) || !attached) return;
         MediaSession session = media;
@@ -994,9 +1042,10 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
                 && source.audio.stream().allMatch(VideoSurface::supportedUri) && MpvPlayer.available();
         int bufferMs = source.output().customBuffer() ? source.output().seconds() * 1000 : 16000;
         int startBufferMs = !startup ? 700 : session.positionMs > 0 ? 400 : dashStartup ? 150 : 350;
+        pcmMeter = !nativePlayback && source.audioOnly() ? new PcmMeter() : null;
         Player current = nativePlayback
                 ? new MpvPlayer(application, source, session.candidate, session.positionMs, session.desiredPlaying, session.rate, session.muted ? 0 : volume, audioDelayMs)
-                : new ExoPlayer.Builder(context, renderersFactory(context, source.output().hardwareDecode(), startup))
+                : new ExoPlayer.Builder(context, renderersFactory(context, source.output().hardwareDecode(), startup, pcmMeter))
                 .setTrackSelector(dashStartup ? StartupVideo.selector(context)
                         : new DefaultTrackSelector(context))
                 .setWakeMode(C.WAKE_MODE_NONE)
@@ -1217,8 +1266,9 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
         }
     }
 
-    private static DefaultRenderersFactory renderersFactory(Context context, String hardwareDecode, boolean startup) {
-        var factory = new DefaultRenderersFactory(context).setMediaCodecSelector(codecSelector(hardwareDecode));
+    private static DefaultRenderersFactory renderersFactory(Context context, String hardwareDecode, boolean startup, PcmMeter meter) {
+        var factory = meter == null ? new DefaultRenderersFactory(context) : meter.renderers(context);
+        factory.setMediaCodecSelector(codecSelector(hardwareDecode));
         if (startup && android.os.Build.VERSION.SDK_INT >= 34) {
             factory.experimentalSetEnableMediaCodecBufferDecodeOnlyFlag(true);
         }
@@ -1354,6 +1404,8 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
     }
 
     private void release(boolean pauseLive, boolean destroying) {
+        stopMeter();
+        pcmMeter = null;
         releaseLight();
         displayMatch.restore();
         if (media != null) media.heldRate = 0;
@@ -1480,6 +1532,7 @@ public final class VideoSurface implements NshComponent, Application.ActivityLif
 
     private void emit() {
         if (destroyed() || media == null) return;
+        updateMeter();
         MediaSession session = media;
         PlaybackState.Active active = activeSession();
         Player current = active == null ? null : active.player;

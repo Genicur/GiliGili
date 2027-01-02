@@ -86,6 +86,19 @@ impl MediaRail {
             true,
         );
     }
+    pub(crate) fn visible_items(self, x: f32) -> std::ops::Range<usize> {
+        let stride = self.item_width() + self.gap();
+        let start = x - self.inset();
+        let end = start + self.width.get();
+        ((start + self.gap()) / stride).floor() as usize..(end / stride).ceil() as usize
+    }
+
+    pub(crate) async fn on_screen(self, height: f32) -> bool {
+        self.scroller.measure().await.is_some_and(|bounds| {
+            bounds.page.y.0 < height && bounds.page.y.0 + bounds.frame.size.height.0 > 0.
+        })
+    }
+
     pub(crate) fn covers(self, offset: Signal<f32>) -> Memo<std::ops::Range<usize>> {
         computed(move || {
             let width = self.width.get();
@@ -192,7 +205,7 @@ impl MediaRail {
         focused: impl Fn() -> bool + Copy + 'static,
         press: impl Fn() + 'static,
     ) -> View {
-        self.item_revealed(id, video, more, focused, press, None)
+        self.item_revealed(id, video, more, focused, move |_| press(), None)
     }
 
     pub(crate) fn item_revealed(
@@ -201,9 +214,11 @@ impl MediaRail {
         video: Video,
         more: Option<impl Fn() + Copy + 'static>,
         focused: impl Fn() -> bool + Copy + 'static,
-        press: impl Fn() + 'static,
+        press: impl Fn(ElementRef) + 'static,
         observed: Option<(RevealSlot, Memo<bool>)>,
     ) -> View {
+        let anchor = element_ref();
+        let press = move || press(anchor);
         let reveal = observed.map(|(slot, _)| slot);
         let visible = observed.map(|(_, visible)| visible);
         let ctx = self.ctx;
@@ -395,6 +410,7 @@ impl MediaRail {
                         Format::Rail(if large { scale.badge } else { 11. }, visible),
                         reveal,
                     )
+                    .element_ref(&anchor)
                     .w_full(),
                 title,
                 owner,
@@ -450,7 +466,7 @@ mod tests {
                 },
                 None::<fn()>,
                 || false,
-                || {},
+                |_| {},
                 Some((
                     reveal.slot(0, i, id.clone(), true),
                     computed(move || covers.with(|window| window.contains(&i))),

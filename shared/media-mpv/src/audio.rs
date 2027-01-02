@@ -77,7 +77,7 @@ impl AudioMeter {
                 })
                 .filter(|v| v.is_finite())
                 .unwrap_or(-70.);
-            self.smooth(db);
+            self.level = media_core::playback::smooth_audio_level(self.level, db);
             gate.publish_level(self.level);
             self.next = if !audible && self.level == 0. {
                 None
@@ -90,14 +90,6 @@ impl AudioMeter {
 
     pub fn level(&self) -> f32 {
         self.level
-    }
-
-    fn smooth(&mut self, db: f32) {
-        let target = ((db + 60.) / 48.).clamp(0., 1.);
-        self.level += (target - self.level) * if target > self.level { 0.72 } else { 0.32 };
-        if self.level < 0.005 {
-            self.level = 0.;
-        }
     }
 }
 

@@ -1,4 +1,5 @@
 mod files;
+mod mp4;
 
 use std::{
     collections::HashMap,
@@ -219,6 +220,7 @@ fn notify_callbacks(callbacks: Vec<WriteCallback>, result: Result<(), String>) {
 }
 
 pub struct Queue {
+    default_root: PathBuf,
     db: Db,
     entries: Vec<Entry>,
     index: HashMap<Key, usize>,
@@ -296,7 +298,9 @@ impl Queue {
         };
         let mut updated = Vec::new();
         let mut removed = Vec::new();
+        let default_root = default_path(directory);
         for (idx, entry) in entries.iter_mut().enumerate() {
+            entry.resolve_default_root(&default_root);
             match entry.state {
                 State::Complete => {}
                 State::Removing => {
@@ -321,7 +325,7 @@ impl Queue {
                     let kind = entry.options.kind();
                     let mut completed_bytes = None;
                     let changed = entry.recover(|| {
-                        files::completed(&directory, kind)
+                        files::recover(&directory, kind)
                             .map(|files| {
                                 files.map(|files| {
                                     completed_bytes = Some(files.total_bytes());
@@ -383,6 +387,7 @@ impl Queue {
             index.insert(entry.key(), idx);
         }
         Ok(Self {
+            default_root,
             db: Db::new(connection),
             entries,
             index,
@@ -428,13 +433,15 @@ impl QueueStore for Queue {
         root: &Path,
     ) -> Result<usize, String> {
         let root = root.to_owned();
+        let default_root = self.default_root.clone();
         let added = self.db.with_connection(move |connection| {
             let mut added = Vec::new();
             let tx = connection.transaction().map_err(database_error)?;
             {
                 let mut insert = tx.prepare(INSERT_SQL).map_err(database_error)?;
                 for episode in episodes {
-                    let entry = Entry::new(episode, options, account, root.clone());
+                    let mut entry = Entry::new(episode, options, account, root.clone());
+                    entry.resolve_default_root(&default_root);
                     let json = serde_json::to_string(&entry).map_err(|error| error.to_string())?;
                     let inserted = insert
                         .execute(params![entry.episode.bvid.as_str(), entry.key().storage_id(), json])
@@ -690,7 +697,7 @@ mod batch_tests {
         assert!(queue.entries().iter().all(|e| e.state == State::Queued));
     }
 
-    fn sample_episode(n: u64) -> Episode {
+    pub(super) fn sample_episode(n: u64) -> Episode {
         Episode {
             bvid: Bvid::parse("BV1B7411m7LV").unwrap(),
             aid: None,

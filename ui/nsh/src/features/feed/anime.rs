@@ -357,7 +357,7 @@ impl Featured {
                         single_line: single.get(),
                         ..Default::default()
                     },
-                    move || {
+                    move |_| {
                         b.shell.note_touch_input();
                         self.open_season(b, kind, id, focusable);
                     },
@@ -365,6 +365,7 @@ impl Featured {
                     || {},
                     reveal_slot,
                     None,
+                    |v| v,
                 )
                 .test_id(&format!("{card_prefix}-{i}"))
                 .element_ref(&reveal_focused(ctx, focused))

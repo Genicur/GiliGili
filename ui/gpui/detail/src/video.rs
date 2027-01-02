@@ -278,12 +278,8 @@ impl DetailView {
         self.video()?.target()
     }
 
-    pub(super) fn video_preview_byline(&self, logical_width: f32, cx: &Context<Self>) -> Option<Div> {
-        if self.playback_kind() != super::PlaybackKind::Vod || !matches!(self.detail, Load::Loading) {
-            return None;
-        }
+    pub(super) fn loading_owner_row(&self, cx: &Context<Self>) -> Div {
         let fill = cx.theme().skeleton;
-        let layout = VideoActionLayout::new(logical_width, Some(ActionLeading::Owner));
         let owner = self.card.as_ref().filter(|card| !card.owner.is_empty()).map_or_else(
             || div().w_24().h_3().rounded_sm().bg(fill),
             |card| {
@@ -294,14 +290,22 @@ impl DetailView {
                     .child(card.owner.clone())
             },
         );
-        let byline = div()
-            .h(px(32.))
+        div()
             .min_w_0()
             .flex()
             .items_center()
             .gap_2()
             .child(div().size(px(28.)).flex_none().rounded_full().bg(fill))
-            .child(owner);
+            .child(owner)
+    }
+
+    pub(super) fn video_preview_byline(&self, logical_width: f32, cx: &Context<Self>) -> Option<Div> {
+        if self.playback_kind() != super::PlaybackKind::Vod || !matches!(self.detail, Load::Loading) {
+            return None;
+        }
+        let fill = cx.theme().skeleton;
+        let layout = VideoActionLayout::new(logical_width, Some(ActionLeading::Owner));
+        let byline = self.loading_owner_row(cx).h(px(32.));
         let actions = div()
             .flex()
             .h(px(32.))
@@ -1032,7 +1036,7 @@ impl DetailView {
                         .catalog()
                         .original_cover(&cover)
                         .map_err(|error| error.to_string())?;
-                    let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?;
+                    let image = ui_core::export::decode_bounded_image(&bytes)?;
                     image
                         .write_to(file, image::ImageFormat::Png)
                         .map_err(|error| error.to_string())

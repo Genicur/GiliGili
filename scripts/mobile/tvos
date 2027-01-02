@@ -43,7 +43,6 @@ setup() {
         rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt
     fi
     rustup target add --toolchain "$RUST" aarch64-apple-tvos-sim aarch64-apple-tvos aarch64-apple-ios-sim aarch64-apple-ios
-    cargo fetch --manifest-path tools/ci/Cargo.toml --locked --target aarch64-apple-darwin
     cargo --version
 }
 
@@ -122,6 +121,7 @@ build() {
         plutil -replace UIDeviceFamily -json '[1,2]' "$bundle/Info.plist"
         plutil -insert NSSupportsLiveActivities -bool true "$bundle/Info.plist"
         plutil -insert NSCameraUsageDescription -string '用于扫描哔哩哔哩登录二维码以授权其他设备登录。' "$bundle/Info.plist"
+        plutil -insert NSMotionUsageDescription -string '横屏全屏播放时，根据设备朝向调整画面方向。' "$bundle/Info.plist"
         plutil -insert UISupportedInterfaceOrientations -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationLandscapeRight","UIInterfaceOrientationLandscapeLeft"]' "$bundle/Info.plist"
         plutil -insert 'UISupportedInterfaceOrientations~ipad' -json '["UIInterfaceOrientationPortrait","UIInterfaceOrientationPortraitUpsideDown","UIInterfaceOrientationLandscapeLeft","UIInterfaceOrientationLandscapeRight"]' "$bundle/Info.plist"
         plutil -insert UIBackgroundModes -json '["audio","processing"]' "$bundle/Info.plist"
@@ -286,7 +286,7 @@ media_tests() {
     local out
     out=$(mktemp -d "$TMPDIR/media.XXXXXX")
     xcrun --sdk macosx swiftc -swift-version 5 -warnings-as-errors -parse-as-library \
-        apps/tvos/Sources/MediaRelay.swift apps/tvos/Sources/Playlist.swift apps/tvos/Sources/IndexedVideo.swift apps/tvos/Sources/PlaybackAudio.swift apps/tvos/Sources/SystemPlayback.swift apps/tvos/Sources/DisplayMatch.swift apps/tvos/Sources/IncomingLink.swift \
+        apps/tvos/Sources/MediaRelay.swift apps/tvos/Sources/MediaPreload.swift apps/tvos/Sources/Playlist.swift apps/tvos/Sources/IndexedVideo.swift apps/tvos/Sources/PlaybackAudio.swift apps/tvos/Sources/SystemPlayback.swift apps/tvos/Sources/DisplayMatch.swift apps/tvos/Sources/IncomingLink.swift \
         apps/tvos/Tests/MediaTests.swift -o "$out/MediaTests"
     "$out/MediaTests"
     unlink "$out/MediaTests"

@@ -323,19 +323,24 @@ fn newest_post(rows: &[FeedItem]) -> Option<DynamicId> {
 }
 
 impl DynamicsView {
-    pub(super) fn resume_feed(&mut self, cx: &mut Context<Self>) {
-        let Some(owner) = self.signed_in().map(super::Writer::uid) else {
-            return;
-        };
+    fn sync_signed_in_feed(&mut self, cx: &Context<Self>) -> Option<(NonZeroU64, u64, &mut Feed)> {
+        let owner = self.signed_in().map(super::Writer::uid)?;
         let revision = Self::revision(cx);
         let Body::Feed(feed) = &mut self.body else {
-            return;
+            return None;
         };
         feed.set_owner(Some(owner));
         if self.content_revision != revision {
             self.content_revision = revision;
             feed.invalidate();
         }
+        Some((owner, revision, feed))
+    }
+
+    pub(super) fn resume_feed(&mut self, cx: &mut Context<Self>) {
+        let Some((_, _, feed)) = self.sync_signed_in_feed(cx) else {
+            return;
+        };
         match feed.active.on_entry(Instant::now()) {
             OnEntry::Keep => {}
             OnEntry::Load => self.load_feed_head(false, cx),
@@ -362,20 +367,11 @@ impl DynamicsView {
     }
 
     fn load_feed_head(&mut self, reset_scroll: bool, cx: &mut Context<Self>) {
-        let Some(owner) = self.signed_in().map(super::Writer::uid) else {
-            return;
-        };
         let api = self.api.clone();
         let cookie = self.cookie();
-        let revision = Self::revision(cx);
-        let Body::Feed(feed) = &mut self.body else {
+        let Some((owner, revision, feed)) = self.sync_signed_in_feed(cx) else {
             return;
         };
-        feed.set_owner(Some(owner));
-        if self.content_revision != revision {
-            self.content_revision = revision;
-            feed.invalidate();
-        }
         let entry = &mut feed.active;
         if entry.loading_head() {
             return;
@@ -476,7 +472,7 @@ impl DynamicsView {
                     let cookie = cookie.clone();
                     executor
                         .spawn_read(Priority::Background, async move {
-                            api.dynamic_feed().has_dynamic_feed_updates(
+                            api.dynamic_feed().dynamic_feed_update_count(
                                 source,
                                 &baseline,
                                 cookie.as_ref(),
@@ -487,7 +483,7 @@ impl DynamicsView {
                     Ok(None)
                 };
                 let result = match updates {
-                    Ok(Some(false)) => Ok(None),
+                    Ok(Some(0)) => Ok(None),
                     Ok(_) => {
                         executor
                             .spawn_read(Priority::Background, async move {
@@ -651,6 +647,25 @@ mod tests {
         assert!(feed.followed.rows.is_empty());
         feed.set_owner(None);
         assert_eq!(feed.begin_followed(LoadMode::Open, &stale), (false, false));
+    }
+
+    #[test]
+    fn followed_page_fills_missing_avatar_without_replacing_live_state() {
+        let mut feed = Feed::new(FeedTab::All, Some(NonZeroU64::MIN));
+        let mut live = FollowedAuthor {
+            room: NonZeroU64::new(13),
+            has_update: false,
+            ..followed_author(3)
+        };
+        feed.replace_followed_head(Page {
+            items: vec![live.clone()],
+            next: Some("more".into()),
+        });
+        let mut later = followed_author(3);
+        later.person.avatar = Some("https://i0.hdslb.com/bfs/face/3.jpg".into());
+        live.person.avatar = later.person.avatar.clone();
+        feed.receive_followed(Ok(Page { items: vec![later], next: None }), Some("more"));
+        assert_eq!(feed.followed.rows, [live]);
     }
 
     #[test]

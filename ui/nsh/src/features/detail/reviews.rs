@@ -100,22 +100,9 @@ impl Reviews {
             return;
         };
         if self.media_id.get() != Some(media_id) {
-            self.request.cancel();
+            self.reset();
             self.media_id.replace(Some(media_id));
             self.rating.replace(series.info.rating);
-            self.kind.set(ReviewKind::Long);
-            self.sort.set(ReviewSort::Default);
-            self.totals.set([None, None]);
-            self.items.set(Vec::new());
-            self.seen.with(HashSet::clear);
-            self.next.set(None);
-            self.loading.set(false);
-            self.loading_more.set(false);
-            self.error.set(None);
-            self.more_error.set(None);
-            self.auto_page.set(true);
-            self.selected.set(None);
-            self.focus.set(0);
         }
         self.open.set(true);
         if self.items.with_untracked(Vec::is_empty) && !self.loading.get_untracked() {

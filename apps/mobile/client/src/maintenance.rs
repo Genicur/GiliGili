@@ -120,10 +120,6 @@ fn clear_residual_offline_files() -> Result<(), RequestError> {
     clear_residual_offline_in(&data_root, &media_root)
 }
 
-pub fn clear_residual_offline(_app: &Application) -> Result<(), RequestError> {
-    clear_residual_offline_files()
-}
-
 pub fn install_diagnostics() {
     storage::error_log::install_panic_hook();
 }
@@ -200,6 +196,7 @@ pub fn clear_all_data(app: &Application) -> Result<(), RequestError> {
     schedule_reset()
 }
 
+#[cfg(test)]
 pub fn sanitize_log_detail(raw: &str) -> String {
     storage::error_log::sanitize_detail(raw)
 }

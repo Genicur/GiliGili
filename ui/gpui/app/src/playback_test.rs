@@ -480,6 +480,12 @@ async fn check_touch(detail: &Detail, cx: &mut AsyncWindowContext) -> gpui_kit::
     if sample(cx)?.revision != initial.revision + 2 || sample(cx)?.dragging {
         return Err(io::Error::other("正常松手未执行一次跳转").into());
     }
+    wait_for_audio(detail, cx, "触屏进度条跳转", |s| {
+        s.seek_revision == initial.revision + 2
+            && s.phase == Phase::Playing
+            && s.confirmed_position.is_some()
+    })
+    .await?;
     println!("已验证触屏控制栏、双击快退、长按倍速、进度拖动与取消");
     Ok(())
 }

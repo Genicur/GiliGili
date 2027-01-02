@@ -9,7 +9,7 @@ on:
         options: [auto, local, hosted]
         default: auto
       target_version:
-        description: Preview base version (defaults to 0.2.0)
+        description: Preview base version (defaults to the next patch)
         type: string
         default: ''
       platforms:
@@ -44,18 +44,8 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: Cache CI helper build
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: tools-ci
-          workspaces: tools/ci
-          cache-bin: 'false'
-          save-if: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
       - id: plan
         env:
-          RUSTUP_TOOLCHAIN: stable
           GH_TOKEN: ${{ github.token }}
           TARGET_VERSION: ${{ inputs.target_version || '' }}
           PLATFORMS_OVERRIDE: ${{ inputs.platforms || '' }}
@@ -69,11 +59,11 @@ jobs:
             exit 0
           fi
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
-          plan=$(scripts/ci preview-plan --stable "$stable" --run "$GITHUB_RUN_NUMBER" \
+          plan=$(scripts/ci preview-plan --stable "$stable" \
             --target "$TARGET_VERSION" --platforms "$PLATFORMS_OVERRIDE" --releases <<< "$releases")
           if [[ -z "$plan" ]]; then exit 0; fi
 
-          preview_tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
+          preview_tags=$(scripts/ci preview-tags <<< "$releases")
           base_tag=$stable
           changed=false
           for platform in desktop android; do
@@ -106,9 +96,19 @@ jobs:
               success) break ;;
               "") sleep 10 ;;
               missing)
-                previous_commit=$(git log -1 --first-parent --format=%H -- . ':(exclude,top,glob)*.md' ':!docs/**' ':!website/**' ':!.github/workflows/website.yml')
-                [[ "$previous_commit" != "$commit" ]]
-                commit=$previous_commit ;;
+                parent=$(git rev-parse --verify --quiet "$commit^1" || true)
+                if [[ -z "$parent" ]]; then
+                  echo "Missing CI run for $commit"
+                  exit 1
+                fi
+                changed=$(git diff --no-renames --name-only "$parent" "$commit" -- . \
+                  ':(exclude,top,glob)*.md' ':!docs/**' ':!website/**' ':!apps/web/**' \
+                  ':!scripts/web/**' ':!.github/workflows/website.yml')
+                if [[ -n "$changed" ]]; then
+                  echo "Missing CI run for $commit"
+                  exit 1
+                fi
+                commit=$parent ;;
               *) echo "CI for $commit ended with $result"; exit 1 ;;
             esac
           done
@@ -162,10 +162,10 @@ jobs:
   publish:
     needs: [plan, build]
     runs-on: ubuntu-24.04
+    environment: cloudflare-r2
     permissions:
       contents: write
     env:
-      RUSTUP_TOOLCHAIN: stable
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
       STABLE: ${{ needs.plan.outputs.stable }}
@@ -177,18 +177,9 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - name: Cache CI helper build
-        env:
-          RUSTUP_TOOLCHAIN: stable
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          shared-key: tools-ci
-          workspaces: tools/ci
-          cache-bin: 'false'
-          save-if: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.dmg,giligili-*.ggf,giligili-android.apk,giligili-android-tv.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
+          pattern: '{giligili-build-*.json,giligili-*.AppImage,giligili-*.exe,giligili-*.portable.zip,giligili-*.dmg,giligili-*.ggf,giligili-android.apk,giligili-android-tv.apk,giligili-ios-*.app.zip,giligili-tvos-*.app.zip}'
           merge-multiple: true
           skip-decompress: true
           path: packages
@@ -196,6 +187,7 @@ jobs:
         shell: bash
         run: |
           files=()
+          published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           IFS=',' read -ra list <<< "$PLATFORMS"
           for platform in "${list[@]}"; do
             case "$platform" in
@@ -205,6 +197,9 @@ jobs:
                 if [[ "$platform" == desktop ]]; then
                   for installer in "${installers[@]}"; do
                     files+=("packages/${installer%.*}-tui.ggf" "packages/${installer%.*}-web.ggf")
+                    if [[ "$installer" == *.exe ]]; then
+                      files+=("packages/${installer%.exe}.portable.zip")
+                    fi
                   done
                 fi
                 ;;
@@ -215,7 +210,14 @@ jobs:
                 files+=(packages/giligili-tvos-arm64.app.zip)
                 ;;
             esac
-            files+=("packages/giligili-build-$platform.json")
+            metadata="packages/giligili-build-$platform.json"
+            files+=("$metadata")
+            build=$(jq -er --arg tag "$TAG" --arg platform "$platform" '
+              select(.platform == $platform and ("v" + .version) == $tag) | .build' "$metadata")
+            scripts/ci manifest --platform "$platform" --channel preview \
+              --version "${TAG#v}" --tag "$TAG" --build "$build" \
+              --repo "$GITHUB_REPOSITORY" --published-at "$published_at" \
+              --assets-dir packages --output "$RUNNER_TEMP/manifests/$platform/preview.json"
           done
           notes=$(scripts/ci release-notes \
             --tag "$TAG" \
@@ -227,16 +229,32 @@ jobs:
             --preview-commit "$GITHUB_SHA")
           bash .github/publish-release "$TAG" "$GITHUB_SHA" "$STABLE" "$notes" "${files[@]}"
 
-      - name: Keep only the newly published preview
+      - name: Verify the latest preview for each platform
         shell: bash
         run: |
           releases=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq 'add')
-          tags=$(jq -c -f .github/preview-tags.jq <<< "$releases")
+          tags=$(scripts/ci preview-tags <<< "$releases")
           jq -e --arg tag "$TAG" --arg platforms "$PLATFORMS" '
             . as $tags | all($platforms | split(",")[]; $tags[.] == $tag)' <<< "$tags" >/dev/null
-          older=$(scripts/ci stale-previews --current-run "$GITHUB_RUN_NUMBER" <<< "$releases")
+          scripts/ci stale-previews --current-tag "$TAG" <<< "$releases" > "$RUNNER_TEMP/stale-previews"
+
+      - name: Publish preview manifests on R2
+        shell: bash
+        env:
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          aws s3 cp "$RUNNER_TEMP/manifests/" "s3://${R2_BUCKET:?}/updates/" \
+            --endpoint-url "${R2_ENDPOINT:?}" --region auto --recursive \
+            --content-type application/json --cache-control no-cache --no-progress
+
+      - name: Remove superseded previews
+        shell: bash
+        run: |
           while read -r tag; do
             if [[ -n "$tag" ]]; then
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes
             fi
-          done <<< "$older"
+          done < "$RUNNER_TEMP/stale-previews"

@@ -22,7 +22,7 @@ pub struct CoverVisual {
 }
 
 impl CoverVisual {
-    pub const SHOWN: Self = Self { opacity: 1., scale: 1., text: 1. };
+    pub(crate) const SHOWN: Self = Self { opacity: 1., scale: 1., text: 1. };
     pub const EMPTY: Self = Self { opacity: 0., ..Self::SHOWN };
 
     fn fading(opacity: f32, zoom: bool) -> Self {

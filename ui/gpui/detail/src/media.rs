@@ -1,3 +1,4 @@
+mod adaptive;
 mod entitlement;
 mod quality_select;
 mod translation;
@@ -320,16 +321,12 @@ impl DetailView {
     }
 
     pub(super) fn set_audio_delay(&mut self, ms: i32, cx: &mut Context<Self>) {
-        let next = media_core::playback::normalize_audio_delay_ms(ms);
-        if self.media_prefs.audio_delay_ms == next {
-            return;
-        }
-        self.media_prefs.audio_delay_ms = next;
-        if let Some(active) = self.playback.active() {
-            active.player.send(Command::SetAudioDelay(next));
-        }
-        cx.emit(MediaChange::AudioDelay(next));
-        cx.notify();
+        ui_kit::ui::player::apply_audio_delay(
+            &mut self.media_prefs.audio_delay_ms,
+            ms,
+            self.playback.active().map(|active| active.player.as_ref()),
+            cx,
+        );
     }
 
     pub(super) fn bangumi_episode(&self) -> Option<NonZeroU64> {
@@ -589,10 +586,11 @@ impl DetailView {
         let Some(streams) = &mut self.media.streams else {
             return;
         };
-        if streams.selection == selection {
+        let adapted = self.playback.active().and_then(|active| active.adapted_video);
+        if streams.selection == selection && adapted.is_none() {
             return;
         }
-        let previous = &streams.catalog.video[streams.selection.video];
+        let previous = &streams.catalog.video[adapted.unwrap_or(streams.selection.video)];
         let next = &streams.catalog.video[selection.video];
         let quality_switch = (!self.media.audio_only && next.quality != previous.quality)
             .then(|| video_label(next.quality, &next.label).into());
@@ -861,7 +859,7 @@ impl DetailView {
             return None;
         }
         let streams = self.media.streams.as_ref()?;
-        let track = streams.catalog.video.get(streams.selection.video)?;
+        let track = streams.catalog.video.get(self.displayed_selection(streams).video)?;
         let Load::Ready(video) = &self.detail else {
             return None;
         };
@@ -917,7 +915,7 @@ impl DetailView {
                     audio.map(quality_select::audio_short_label),
                 )
             } else {
-                let track = &streams.catalog.video[streams.selection.video];
+                let track = &streams.catalog.video[self.displayed_selection(streams).video];
                 let short = (track.quality == VideoQuality::P1080p60.code()).then_some("1080+");
                 (Some(video_label(track.quality, &track.label)), short)
             }
@@ -1028,7 +1026,7 @@ impl DetailView {
                 self.toggle_fullscreen(window, cx);
             }
             if self.layout.is_theater() {
-                self.toggle_theater(window, cx);
+                self.switch_layout(window, cx);
             }
         }
         if self.media.audio_only
@@ -1059,7 +1057,7 @@ impl DetailView {
     }
 
     fn quality_options(&self, streams: &SelectedStreams, cx: &Context<Self>) -> Div {
-        let selection = streams.selection;
+        let selection = self.displayed_selection(streams);
         let current = &streams.catalog.video[selection.video];
         let cdn_hosts = streams.catalog.cdn_hosts(selection);
         let palette = self.palette.player();

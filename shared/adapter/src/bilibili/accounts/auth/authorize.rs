@@ -90,15 +90,35 @@ impl DeviceAuthorization for Api {
         let DeviceLoginKind::Web { qrcode_key } = target.kind() else {
             return Ok(());
         };
+        match self.post_web_qr_form(
+            WEB_QR_CANCEL,
+            vec![("qrcode_key", qrcode_key.as_str())],
+            session,
+            buvid,
+        )? {
+            0 | QR_EXPIRED => Ok(()),
+            code => Err(device_error(code)),
+        }
+    }
+}
+
+impl Api {
+    fn post_web_qr_form<'a>(
+        &self,
+        url: &str,
+        mut fields: Vec<(&'a str, &'a str)>,
+        session: &'a Session,
+        buvid: Option<&Buvid>,
+    ) -> Result<i32, DeviceAuthError> {
         let csrf = session.csrf().ok_or(AuthError::MissingCsrf)?;
-        let mut fields = vec![("qrcode_key", qrcode_key.as_str()), ("csrf", csrf)];
+        fields.push(("csrf", csrf));
         if let Some(access_key) = session.access_key() {
             fields.push(("access_key", access_key));
         }
         let params = sign_app_query(fields).map_err(|_| AuthError::InvalidResponse)?;
         let mut response = checked_response(
             self.transport
-                .post(WEB_QR_CANCEL)
+                .post(url)
                 .no_redirect()
                 .no_retry()
                 .header(header::COOKIE, session.cookie_header(buvid))
@@ -108,15 +128,8 @@ impl DeviceAuthorization for Api {
                 .header("native_api_from", "h5")
                 .send_form(params),
         )?;
-        let envelope = auth_envelope(&mut response)?;
-        match envelope.code {
-            0 | QR_EXPIRED => Ok(()),
-            code => Err(device_error(code)),
-        }
+        Ok(auth_envelope(&mut response)?.code)
     }
-}
-
-impl Api {
     fn inspect_web_login(
         &self,
         target: &DeviceLoginTarget,
@@ -174,35 +187,21 @@ impl Api {
         session: &Session,
         buvid: Option<&Buvid>,
     ) -> Result<(), DeviceAuthError> {
-        let csrf = session.csrf().ok_or(AuthError::MissingCsrf)?;
-        let mut fields = vec![
-            ("qrcode_key", qrcode_key),
-            ("csrf", csrf),
-            ("transient", if decision.transient { "true" } else { "false" }),
-            ("env_key", decision.env_key.as_deref().unwrap_or("")),
-            ("verify_type", ""),
-            ("verify_code", ""),
-            ("verify_key", ""),
-        ];
-        if let Some(access_key) = session.access_key() {
-            fields.push(("access_key", access_key));
-        }
-        let params = sign_app_query(fields).map_err(|_| AuthError::InvalidResponse)?;
-        let mut response = checked_response(
-            self.transport
-                .post(WEB_QR_CONFIRM)
-                .no_redirect()
-                .no_retry()
-                .header(header::COOKIE, session.cookie_header(buvid))
-                .header(header::ORIGIN, ACCOUNT_ORIGIN)
-                .header(header::REFERER, ACCOUNT_REFERER)
-                .header(header::ACCEPT, "application/json")
-                .header("native_api_from", "h5")
-                .send_form(params),
+        let code = self.post_web_qr_form(
+            WEB_QR_CONFIRM,
+            vec![
+                ("qrcode_key", qrcode_key),
+                ("transient", if decision.transient { "true" } else { "false" }),
+                ("env_key", decision.env_key.as_deref().unwrap_or("")),
+                ("verify_type", ""),
+                ("verify_code", ""),
+                ("verify_key", ""),
+            ],
+            session,
+            buvid,
         )?;
-        let envelope = auth_envelope(&mut response)?;
-        if envelope.code != 0 {
-            return Err(device_error(envelope.code));
+        if code != 0 {
+            return Err(device_error(code));
         }
         Ok(())
     }

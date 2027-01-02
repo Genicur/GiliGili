@@ -52,7 +52,12 @@ fi
 export PLAYBACK_RESULTS="$PWD/playback-results/${1:-x11}"
 mkdir -p "$PLAYBACK_RESULTS"
 case ${1:-x11} in
-    x11) ;;
+    x11)
+        if [[ ! -d /dev/dri && ! -e /dev/nvidiactl && ! -e /dev/dxg &&
+              -z ${VK_DRIVER_FILES+x}${VK_ICD_FILENAMES+x} ]]; then
+            export VK_ICD_FILENAMES=
+        fi
+        ;;
     wayland)
         weston --backend=x11-backend.so --shell=kiosk-shell.so --socket=wayland-ci \
             --width=1280 --height=1024 --idle-time=0 --renderer=pixman >"$PLAYBACK_RESULTS/weston.log" 2>&1 &

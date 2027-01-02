@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io::Cursor,
+    ops::Range,
     sync::{Arc, Weak},
     time::Duration,
 };
@@ -13,7 +14,7 @@ use gpui_kit::{
     Task, Window, WindowId, img, prelude::*, px, relative,
 };
 use image::{
-    DynamicImage, ImageFormat, ImageReader,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader,
     codecs::{gif::GifDecoder, webp::WebPDecoder},
 };
 
@@ -29,6 +30,36 @@ const LIMITS: AnimationLimits = AnimationLimits { frames: 100, bytes: 4 * 1024 *
 const MIN_DELAY: Duration = Duration::from_millis(20);
 const MIN_WAKE_DELAY: Duration = Duration::from_millis(1);
 const FRAME_CLOCK_COALESCE: Duration = Duration::from_millis(1);
+
+pub fn emote_token_ranges(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    std::iter::from_fn(move || {
+        let mut open = None;
+        while index < bytes.len() {
+            let byte = bytes[index];
+            let pos = index;
+            index += 1;
+            match byte {
+                b'[' => open = Some(pos),
+                b'\r' | b'\n' => open = None,
+                b']' => {
+                    if let Some(start) = open.take()
+                        && pos > start + 1
+                    {
+                        return Some(start..pos + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
+pub fn has_emote_token(text: &str) -> bool {
+    emote_token_ranges(text).next().is_some()
+}
 
 fn source(url: &Arc<str>) -> CoverSource {
     CoverSource { url: url.clone(), variant: CoverVariant::Emote }
@@ -85,19 +116,40 @@ pub fn inline_image(id: impl Into<ElementId>, source: ImageSource) -> impl IntoE
 
 pub(super) fn decode(bytes: &[u8]) -> Option<Arc<RenderImage>> {
     let format = image::guess_format(bytes).ok()?;
-    let reader = || ImageReader::with_format(Cursor::new(bytes), format);
-    let (width, height) = reader().into_dimensions().ok()?;
+    if !ui_core::export::is_web_image_format(format) {
+        return None;
+    }
+    let mut header_limits = image::Limits::default();
+    header_limits.max_image_width = Some(MAX_SOURCE_EDGE);
+    header_limits.max_image_height = Some(MAX_SOURCE_EDGE);
+    header_limits.max_alloc = Some(u64::from(MAX_SOURCE_EDGE) * u64::from(MAX_SOURCE_EDGE) * 12);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(header_limits);
+    let (width, height) = reader.into_dimensions().ok()?;
     if width.max(height) > MAX_SOURCE_EDGE || width.min(height) == 0 {
         return None;
     }
     let size = app_core::CoverSize { width: MAX_EDGE, height: MAX_EDGE };
     match format {
-        ImageFormat::Gif => LIMITS.decode(GifDecoder::new(Cursor::new(bytes)).ok()?, size, Fit::Inside),
+        ImageFormat::Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(width);
+            limits.max_image_height = Some(height);
+            limits.max_alloc = Some(u64::from(width) * u64::from(height) * 12);
+            decoder.set_limits(limits).ok()?;
+            LIMITS.decode(decoder, size, Fit::Inside)
+        }
         ImageFormat::WebP => {
             if let Some(pixels) = raster::webp_bgra_fit(bytes, (width, height), size, Fit::Inside) {
                 return Some(raster::render_bgra(pixels));
             }
-            let decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut limits = image::Limits::default();
+            limits.max_image_width = Some(width);
+            limits.max_image_height = Some(height);
+            limits.max_alloc = Some(u64::from(width) * u64::from(height) * 8);
+            decoder.set_limits(limits).ok()?;
             if decoder.has_animation() {
                 LIMITS.decode(decoder, size, Fit::Inside)
             } else {
@@ -1306,6 +1358,71 @@ mod tests {
         draw(cx);
         assert!(has_frame(cx, &static_image, 0));
         assert!(!has_armed_timer(cx));
+    }
+
+    #[test]
+    fn emote_token_scanner_matches_non_empty_single_line_bracketed_tokens() {
+        fn collect(text: &str) -> Vec<&str> {
+            emote_token_ranges(text).map(|range| &text[range]).collect()
+        }
+
+        assert!(collect("").is_empty());
+        assert!(!has_emote_token(""));
+        assert!(collect("[]").is_empty());
+        assert!(!has_emote_token("[]"));
+        assert!(collect("plain text without brackets").is_empty());
+        assert!(collect("[unclosed").is_empty());
+        assert!(collect("]unopened").is_empty());
+        assert!(collect("[line1\nline2]").is_empty());
+        assert!(collect("[line1\rline2]").is_empty());
+        assert!(collect("[line1\r\nline2]").is_empty());
+        assert!(collect("[]a]").is_empty());
+
+        assert_eq!(collect("[doge]"), vec!["[doge]"]);
+        assert!(has_emote_token("prefix [doge] suffix"));
+        assert_eq!(collect("[a][b]"), vec!["[a]", "[b]"]);
+        assert_eq!(collect("[a[b]"), vec!["[b]"]);
+        assert_eq!(collect("[a[b][c]"), vec!["[b]", "[c]"]);
+        assert_eq!(collect("[[a]]"), vec!["[a]"]);
+        assert_eq!(collect("[][a]"), vec!["[a]"]);
+        assert_eq!(collect("[[][a]"), vec!["[a]"]);
+        assert!(collect("[a\n]b]").is_empty());
+        assert_eq!(collect("[a\u{2028}b]"), vec!["[a\u{2028}b]"]);
+        assert_eq!(collect("][表情] mid [😀][x]"), vec!["[表情]", "[😀]", "[x]"]);
+        assert_eq!(collect("[bad\n[ok]"), vec!["[ok]"]);
+        assert_eq!(collect("[bad\r[ok]"), vec!["[ok]"]);
+
+        let multi = "前缀[表情]a[😀]";
+        let ranges: Vec<_> = emote_token_ranges(multi).collect();
+        assert_eq!(ranges, vec![6..14, 15..21]);
+        assert_eq!(&multi[ranges[0].clone()], "[表情]");
+        assert_eq!(&multi[ranges[1].clone()], "[😀]");
+
+        let mut iter = emote_token_ranges("[x]");
+        assert_eq!(iter.next(), Some(0..3));
+        assert_eq!(iter.next(), None);
+        assert_eq!(iter.next(), None);
+    }
+
+    #[test]
+    fn emote_decode_rejects_oversized_gif_subframe_and_disallowed_formats() {
+        let mut gif_subframe = b"GIF89a".to_vec();
+        gif_subframe.extend_from_slice(&16u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&16u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&[0x80, 0x00, 0x00, 0, 0, 0, 255, 255, 255]);
+        gif_subframe.push(0x2c);
+        gif_subframe.extend_from_slice(&0u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&0u16.to_le_bytes());
+        gif_subframe.extend_from_slice(&u16::MAX.to_le_bytes());
+        gif_subframe.extend_from_slice(&u16::MAX.to_le_bytes());
+        gif_subframe.extend_from_slice(&[0x00, 0x02, 0x02, 0x4c, 0x01, 0x00, 0x3b]);
+
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+
+        assert!(decode(&gif_subframe).is_none());
+        assert!(decode(&ico_header).is_none());
+        assert!(decode(&exr_header).is_none());
     }
 
     #[cfg(feature = "memory-soak")]

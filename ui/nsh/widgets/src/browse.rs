@@ -302,7 +302,7 @@ pub fn quick_entries<const N: usize>(
                                     if shows_focus(ctx.get(), focused()) {
                                         tokens::FOCUS_RING.rgba()
                                     } else {
-                                        tokens::BORDER.rgba()
+                                        tokens::BORDER.rgba().opacity(0.55)
                                     }
                                 })
                                 .bg(move || {
@@ -335,6 +335,7 @@ pub fn popular(
         focused,
         press,
     )
+    .px(px(tokens::focus::POINTER_BORDER))
 }
 
 pub fn subareas<'a, K: Copy + 'a>(

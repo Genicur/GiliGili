@@ -7,7 +7,7 @@ use std::{
 };
 
 use media_core::playback::{Phase, StartupStage, Status};
-use media_output::Reporter;
+use media_output::{OutputGate, Reporter};
 
 use super::{Job, WorkerConfig};
 
@@ -55,7 +55,11 @@ struct State {
 enum WorkerActivity {
     IdleWarm,
     Queued(Job),
-    Running { reporter: Arc<Reporter>, next: Option<Job> },
+    Running {
+        reporter: Arc<Reporter>,
+        gate: OutputGate,
+        next: Option<Job>,
+    },
 }
 
 struct Session {
@@ -76,7 +80,7 @@ impl Session {
         match &self.activity {
             WorkerActivity::IdleWarm => false,
             WorkerActivity::Queued(job) => Arc::ptr_eq(&job.reporter, reporter),
-            WorkerActivity::Running { reporter: current, next } => {
+            WorkerActivity::Running { reporter: current, next, .. } => {
                 Arc::ptr_eq(current, reporter)
                     || next.as_ref().is_some_and(|job| Arc::ptr_eq(&job.reporter, reporter))
             }
@@ -97,7 +101,7 @@ impl Session {
                 job.reporter.discard();
                 true
             }
-            WorkerActivity::Running { reporter, next } => {
+            WorkerActivity::Running { reporter, next, .. } => {
                 reporter.discard();
                 if let Some(job) = next {
                     job.reporter.discard();
@@ -116,7 +120,7 @@ impl Session {
         self.cancel();
         self.activity = if was_running && mode_switch {
             let reporter = job.reporter.clone();
-            WorkerActivity::Running { reporter, next: Some(job) }
+            WorkerActivity::Running { reporter, gate: job.gate.clone(), next: Some(job) }
         } else {
             WorkerActivity::Queued(job)
         };
@@ -136,7 +140,11 @@ impl Session {
             WorkerActivity::IdleWarm => None,
         };
         if let Some(job) = job {
-            self.activity = WorkerActivity::Running { reporter: job.reporter.clone(), next: None };
+            self.activity = WorkerActivity::Running {
+                reporter: job.reporter.clone(),
+                gate: job.gate.clone(),
+                next: None,
+            };
             Some(job)
         } else {
             None
@@ -147,7 +155,7 @@ impl Session {
         let reporter = match std::mem::replace(&mut self.activity, WorkerActivity::IdleWarm) {
             WorkerActivity::IdleWarm => None,
             WorkerActivity::Queued(job) => Some(job.reporter),
-            WorkerActivity::Running { reporter, next } => {
+            WorkerActivity::Running { reporter, next, .. } => {
                 if let Some(job) = next {
                     job.reporter.close();
                 }
@@ -164,7 +172,7 @@ impl Session {
         match std::mem::replace(&mut self.activity, WorkerActivity::IdleWarm) {
             WorkerActivity::IdleWarm => {}
             WorkerActivity::Queued(job) => job.reporter.close(),
-            WorkerActivity::Running { reporter, next } => {
+            WorkerActivity::Running { reporter, next, .. } => {
                 reporter.close();
                 if let Some(job) = next {
                     job.reporter.close();
@@ -208,6 +216,17 @@ impl SessionSlot {
     #[cfg(test)]
     pub(super) fn take_last_gain(&self) -> Option<Result<f64, String>> {
         self.lock().last_gain.take()
+    }
+
+    pub(super) fn owns_gate(&self, gate: &OutputGate) -> bool {
+        self.lock()
+            .active
+            .as_ref()
+            .is_some_and(|session| match &session.activity {
+                WorkerActivity::IdleWarm => false,
+                WorkerActivity::Queued(job) => job.gate.same_player(gate),
+                WorkerActivity::Running { gate: active, .. } => active.same_player(gate),
+            })
     }
 
     pub(super) fn dispatch(

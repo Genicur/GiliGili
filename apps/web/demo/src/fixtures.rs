@@ -350,6 +350,7 @@ impl LiveRoomRecord {
             title: self.title.clone(),
             streamer_id: Some(self.streamer_id),
             streamer: Some(self.streamer_name.clone()),
+            streamer_avatar: None,
             area: Some(self.area_name.clone()),
             cover: Some(self.cover.clone()),
             first_frame: Some(self.cover.clone()),

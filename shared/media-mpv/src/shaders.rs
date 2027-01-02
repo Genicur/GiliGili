@@ -245,6 +245,7 @@ fn stage_pipeline_with(
     Ok(paths)
 }
 
+#[cfg(test)]
 pub fn stage_preset(
     directory: &Path,
     preset: SuperResolution,

@@ -58,13 +58,13 @@ final class WindowRotationTest {
         if (WindowRotation.eligible(config, false, false)) throw new AssertionError("unknown width");
 
         if (WindowRotation.targetOrientation("toggle", Configuration.ORIENTATION_PORTRAIT)
-                != ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) throw new AssertionError("toggle portrait");
+                != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("toggle portrait");
         if (WindowRotation.targetOrientation("toggle", Configuration.ORIENTATION_LANDSCAPE)
                 != ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT) throw new AssertionError("toggle landscape");
         if (WindowRotation.targetOrientation("landscape", Configuration.ORIENTATION_PORTRAIT)
-                != ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) throw new AssertionError("explicit landscape from portrait");
+                != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("explicit landscape from portrait");
         if (WindowRotation.targetOrientation("landscape", Configuration.ORIENTATION_LANDSCAPE)
-                != ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) throw new AssertionError("explicit landscape from landscape");
+                != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("explicit landscape from landscape");
         if (WindowRotation.targetOrientation("portrait", Configuration.ORIENTATION_LANDSCAPE)
                 != ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT) throw new AssertionError("explicit portrait");
         if (WindowRotation.targetOrientation("lock", Configuration.ORIENTATION_PORTRAIT)
@@ -85,7 +85,7 @@ final class WindowRotationTest {
         WindowRotation rotation = new WindowRotation(tablet, null);
         if (!rotation.available()) throw new AssertionError("tablet available");
         if (!rotation.request("toggle")) throw new AssertionError("tablet toggle to landscape");
-        if (tablet.requested != ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) throw new AssertionError("landscape requested");
+        if (tablet.requested != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("landscape requested");
         if (rotation.isLocked()) throw new AssertionError("toggle does not set lock");
 
         tablet.config.orientation = Configuration.ORIENTATION_LANDSCAPE;
@@ -127,7 +127,7 @@ final class WindowRotationTest {
         phone.config.orientation = Configuration.ORIENTATION_PORTRAIT;
         if (!phoneRot.request("landscape")) throw new AssertionError("fullscreen landscape");
         phoneRot.onPhysicalOrientationChanged(90);
-        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) throw new AssertionError("wait for window rotation");
+        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("wait for window rotation");
         phone.config.orientation = Configuration.ORIENTATION_LANDSCAPE;
         phoneRot.onConfigurationChanged();
         if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) throw new AssertionError("follow system once landscape");
@@ -146,10 +146,19 @@ final class WindowRotationTest {
         if (phone.watching) throw new AssertionError("system lock skips sensor");
         phone.config.orientation = Configuration.ORIENTATION_LANDSCAPE;
         phoneRot.onPhysicalOrientationChanged(90);
-        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) throw new AssertionError("keep fullscreen with system lock");
+        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("keep fullscreen with system lock");
+        phoneRot.request("lock");
+        phoneRot.onFullscreenChanged(true);
+        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_LOCKED) throw new AssertionError("player lock prevents flips");
+        phoneRot.request("unlock");
+        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("resume flips after unlock");
         phoneRot.onFullscreenChanged(false);
         if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) throw new AssertionError("restore on exit");
+        phoneRot.onFullscreenChanged(true);
+        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) throw new AssertionError("already landscape with system lock");
         phone.autoRotate = true;
+        phoneRot.onFullscreenChanged(true);
+        if (phone.requested != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) throw new AssertionError("resume system portrait changes");
 
         phone.naturalLandscape = true;
         if (!phoneRot.request("portrait")) throw new AssertionError("portrait on landscape display");

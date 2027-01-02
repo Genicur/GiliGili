@@ -106,7 +106,10 @@ impl Navigation {
                             .min_w_0()
                             .gap(px(2.))
                             .child(label(move || player.display_title(), 14., PRIMARY))
-                            .child(label(move || time.get(), 12., MUTED)),
+                            .child(
+                                label(move || time.get(), 12., PRIMARY)
+                                    .font_weight(tokens::TITLE_WEIGHT),
+                            ),
                     )
                 }
                 None => {
@@ -154,6 +157,11 @@ impl Navigation {
                     })
                     .pr(move || px(4. + ctx.get().overscan_padding().right))
                     .bg(tokens::BG)
+                    .child(
+                        player
+                            .filter(|_| !crate::terminal())
+                            .map(|p| p.audio_waveform()),
+                    )
                     .child(resume)
                     .child(player.map(|p| p.audio_controls()))
                     .child(player.filter(|p| p.has_episodes()).map(|_| {

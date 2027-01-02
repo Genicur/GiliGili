@@ -1,3 +1,4 @@
+pub mod spectrum;
 pub mod theme;
 
 pub const BG: u32 = 0x202429;

@@ -36,8 +36,6 @@ pub(crate) use ui_core::navigation::{
     Destination, HomeTab, Library, MessageTab, MineTab, Page, PrimaryNavigationPosition, VisitKey,
 };
 
-use ui_kit::ui::ImageClaimScope;
-
 const RECENT_VIEWS: usize = 6;
 const MAX_VISITS: usize = 64;
 
@@ -49,17 +47,6 @@ impl Route {
             Self::Article { view, .. } => view.read(cx).has_overlay(),
             Self::Dynamics { view, .. } => view.read(cx).has_overlay(),
             _ => false,
-        }
-    }
-
-    pub(crate) fn image_claim_scope(&self) -> ImageClaimScope {
-        match self {
-            Route::Dynamics { .. }
-            | Route::List(
-                Page::Section(Destination::Live | Destination::Anime | Destination::Film),
-                _,
-            ) => ImageClaimScope::Frame,
-            _ => ImageClaimScope::Visit,
         }
     }
 }
@@ -599,17 +586,6 @@ mod tests {
                 (home, Departure::Other, RouteEntry::History),
             ],
         );
-    }
-
-    #[test]
-    fn scrolling_browse_pages_claim_images_per_frame() {
-        let route = |page| PageState::list(page, ScrollHandle::new(), PageContent::Plain);
-        for destination in [Destination::Live, Destination::Anime, Destination::Film] {
-            let browse = route(Page::Section(destination));
-            assert!(matches!(browse.image_claim_scope(), ImageClaimScope::Frame));
-        }
-        let home = route(Page::Home(HomeTab::Recommend));
-        assert!(matches!(home.image_claim_scope(), ImageClaimScope::Visit));
     }
 
     #[test]

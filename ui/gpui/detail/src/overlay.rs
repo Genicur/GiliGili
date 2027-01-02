@@ -103,6 +103,7 @@ fn resume_chip(
     let bottom = strip.height + 8. + if fullscreen { DOCK_BOTTOM } else { 0. };
     div()
         .id("resume-prompt")
+        .block_mouse_except_scroll()
         .absolute()
         .left(px(left))
         .bottom(px(bottom))
@@ -269,13 +270,11 @@ impl PlayerControls for DetailView {
         {
             return None;
         }
-        let playing = self.playback.active().is_some_and(|active| {
-            matches!(active.progress, Progress::Following | Progress::Seeking { .. })
-                && active.status.phase == Phase::Playing
-        });
+        let active = self.playback.active();
+        let playback_holds =
+            self.media.audio_only || active.is_none_or(|active| active.status.phase != Phase::Playing);
         let fullscreen = self.is_player_fullscreen(window);
-        let held = !playing
-            || self.media.audio_only
+        let interacting = active.is_some_and(|active| matches!(active.progress, Progress::Dragging(_)))
             || self.controls_focus.contains_focused(window, cx)
             || fullscreen && player::input::editing_input(window)
             || fullscreen
@@ -288,7 +287,7 @@ impl PlayerControls for DetailView {
         let hide_cursor = (fullscreen || self.is_theater(window))
             && !self.player_sidebar_open()
             && self.shortcut_hints.is_empty();
-        Some(ControlPolicy { held, hide_cursor })
+        Some(ControlPolicy { playback_holds, interacting, hide_cursor })
     }
 }
 
@@ -382,8 +381,8 @@ impl DetailView {
         }
         let restart = Button::new("restart-resume").on_click(cx.listener(|view, _, window, cx| {
             view.resume_notice = None;
-            view.seek_to_time(Duration::ZERO, window, cx);
-            cx.notify();
+            view.pending_stage_click = None;
+            view.replay(Some(window), cx);
         }));
         Some(
             resume_chip(
@@ -604,7 +603,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_chip_stays_above_the_strip_and_aligns_with_the_fullscreen_dock() {
+    fn resume_chip_aligns_with_controls_and_keeps_clicks_off_the_video() {
         use gpui_kit::{TestAppContext, TestDispatcher, size};
 
         let mut app = TestAppContext::build(TestDispatcher::new(0), None);
@@ -615,7 +614,10 @@ mod tests {
             fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 window.set_rem_size(ui::BASE_REM_SIZE);
                 let [width, height] = self.0.stage();
-                div().relative().w(px(width)).h(px(height)).child(
+                let video = div().id("video-stage").absolute().inset_0().on_click(|_, _, _| {
+                    panic!("restart click reached the video");
+                });
+                div().relative().w(px(width)).h(px(height)).child(video).child(
                     resume_chip(
                         Duration::from_secs(36001),
                         self.0,

@@ -81,9 +81,9 @@ impl Finder {
 }
 
 impl Palette {
-    pub(super) fn apply_find(&mut self, enabled: bool, finding: bool) -> bool {
+    pub(super) fn apply_find(&mut self, enabled: bool, finding: bool) {
         if !enabled {
-            return false;
+            return;
         }
         let key = if matches!(self.playing, Playback::Mini | Playback::MiniLive) {
             "Shift+F"
@@ -110,15 +110,6 @@ impl Palette {
                 cmd("上一处匹配", "findprev", "查找 上一个 匹配", "N", Action::RepeatFind(true)),
             ]);
         }
-        true
-    }
-
-    #[cfg(test)]
-    pub fn with_find(mut self, enabled: bool, finding: bool) -> Self {
-        if self.apply_find(enabled, finding) {
-            self.filter();
-        }
-        self
     }
 
     pub fn find(playing: Playback, seed: &str) -> Self {
@@ -272,14 +263,20 @@ mod tests {
     fn find_verb_never_falls_through_to_search_and_respects_the_active_view() {
         for enabled in [false, true] {
             for verb in ["find", "Find", "FIND", "查找"] {
-                let mut panel = Palette::commands(Playback::Idle, false, &[]).with_find(enabled, false);
+                let mut panel =
+                    Palette::commands_for(CommandContext { find: enabled, ..context(Playback::Idle) });
                 panel.handle(Event::Paste(format!("{verb} 本机历史")));
                 let action = panel.handle(key(KeyCode::Enter));
                 assert_eq!(action, enabled.then(|| Action::Find("本机历史".into())));
                 assert_eq!(panel.hint_term(), None);
             }
         }
-        let mini = Palette::commands(Playback::Mini, true, &[]).with_find(true, true);
+        let mini = Palette::commands_for(CommandContext {
+            help: true,
+            find: true,
+            finding: true,
+            ..context(Playback::Mini)
+        });
         assert!(
             mini.results
                 .iter()

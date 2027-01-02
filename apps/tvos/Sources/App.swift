@@ -1,5 +1,6 @@
 import UIKit
 #if os(iOS)
+import CoreMotion
 import WebKit
 #endif
 
@@ -60,6 +61,10 @@ final class GiliGiliScene: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         DownloadActivityPresenter.shared.resume()
         (window?.rootViewController as? GiliGiliController)?.consumeSharedLink()
+    }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        (window?.rootViewController as? GiliGiliController)?.stopLandscapeMotion()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -202,6 +207,7 @@ final class GiliGiliController: UIViewController {
     private var fullscreen = false
     private var lockedOrientations: UIInterfaceOrientationMask?
     private var overriddenOrientation = false
+    private var landscapeMotion: CMMotionManager?
     private var lastCanRotate: Bool?
     private var lastMultiWindow = false
     private var inPiP = false
@@ -524,10 +530,51 @@ final class GiliGiliController: UIViewController {
         if !allowed {
             releaseOrientation()
         }
+        syncLandscapeMotion()
         if lastCanRotate != allowed || lastMultiWindow != multiWindow {
             lastCanRotate = allowed
             lastMultiWindow = multiWindow
             giligili_can_rotate(host, allowed, multiWindow)
+        }
+    }
+
+    fileprivate func stopLandscapeMotion() {
+        landscapeMotion?.stopAccelerometerUpdates()
+        landscapeMotion = nil
+    }
+
+    private func syncLandscapeMotion() {
+        guard fullscreen, lockedOrientations == nil, canRotateNow(),
+              let scene = view.window?.windowScene, scene.activationState == .foregroundActive,
+              scene.effectiveGeometry.interfaceOrientation.isLandscape else {
+            stopLandscapeMotion()
+            return
+        }
+        guard landscapeMotion == nil else { return }
+        let motion = CMMotionManager()
+        guard motion.isAccelerometerAvailable else { return }
+        landscapeMotion = motion
+        motion.accelerometerUpdateInterval = 0.25
+        var previous: UIInterfaceOrientation?
+        var requested: UIInterfaceOrientation?
+        motion.startAccelerometerUpdates(to: .main) { [weak self, weak scene, weak motion] sample, _ in
+            guard let self, let scene, let motion, self.landscapeMotion === motion,
+                  let acceleration = sample?.acceleration else { return }
+            let current = scene.effectiveGeometry.interfaceOrientation
+            guard current.isLandscape, abs(acceleration.x) > 0.75, abs(acceleration.y) < 0.5 else {
+                previous = nil
+                requested = nil
+                return
+            }
+            let target: UIInterfaceOrientation = acceleration.x < 0 ? .landscapeRight : .landscapeLeft
+            defer { previous = target }
+            guard target != current else {
+                requested = nil
+                return
+            }
+            guard previous == target, requested != target, let mask = self.lockMask(for: target) else { return }
+            requested = target
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         }
     }
 
@@ -554,13 +601,21 @@ final class GiliGiliController: UIViewController {
         if !active {
             releaseOrientation()
         }
+        syncLandscapeMotion()
         setNeedsStatusBarAppearanceUpdate()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
     }
 
     func handleRotate(_ mode: String) -> Bool {
-        if mode == "release" || mode == "unlock" {
+        if mode == "unlock" {
+            lockedOrientations = nil
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            syncLandscapeMotion()
+            return true
+        }
+        if mode == "release" {
             releaseOrientation()
+            syncLandscapeMotion()
             return true
         }
         if mode == "return_portrait" {
@@ -574,6 +629,7 @@ final class GiliGiliController: UIViewController {
         switch mode {
         case "lock":
             guard let mask = lockMask(for: current) else { return false }
+            stopLandscapeMotion()
             lockedOrientations = mask
             overriddenOrientation = true
             setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -606,15 +662,21 @@ final class GiliGiliController: UIViewController {
     }
 
     private func applyOrientation(_ target: UIInterfaceOrientationMask, in scene: UIWindowScene) {
+        if target == .portrait { stopLandscapeMotion() }
+        var mask = target
         if lockedOrientations != nil {
-            lockedOrientations = target
+            if target == .landscape {
+                mask = UIDevice.current.orientation == .landscapeRight ? .landscapeLeft : .landscapeRight
+            }
+            lockedOrientations = mask
             setNeedsUpdateOfSupportedInterfaceOrientations()
         }
         overriddenOrientation = true
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: target)) { _ in }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }
 
     private func returnToPortrait() -> Bool {
+        stopLandscapeMotion()
         let hadLock = lockedOrientations != nil
         lockedOrientations = nil
         overriddenOrientation = false
@@ -674,6 +736,9 @@ final class GiliGiliController: UIViewController {
     }
 
     deinit {
+        #if os(iOS)
+        landscapeMotion?.stopAccelerometerUpdates()
+        #endif
         #if targetEnvironment(simulator) && GILIGILI_TESTS
         testInput?.cancel()
         #endif

@@ -31,7 +31,7 @@ use super::{
 use PlayerSidebarTab::{Intro, Comments, Subtitles};
 use Pane::{Tab, Episodes};
 
-const INSET: f32 = 10.;
+pub(super) const INSET: f32 = 10.;
 const SEPARATOR: f32 = 1.;
 const SPLIT_MIN: f32 = 480.;
 const PANE_MIN: f32 = 200.;
@@ -821,7 +821,6 @@ impl DetailView {
                 .flex_1()
                 .overflow_hidden()
                 .ml(px(INSET + SEPARATOR))
-                .when(pane == Episodes, |body| body.mr(px(INSET)))
                 .child(content)
         };
         let upper = div()

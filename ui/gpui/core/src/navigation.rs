@@ -168,11 +168,11 @@ impl Destination {
         self.library().is_some()
     }
 
-    pub fn default_visible(self) -> bool {
+    pub(crate) fn default_visible(self) -> bool {
         !self.is_library()
     }
 
-    pub fn is_available(self) -> bool {
+    fn is_available(self) -> bool {
         !matches!(self, Self::Offline) || crate::capabilities().offline_downloads
     }
 
@@ -180,17 +180,17 @@ impl Destination {
         self.is_available() && !matches!(self, Self::Messages | Self::Settings)
     }
 
-    pub fn is_fixed(self) -> bool {
+    pub(crate) fn is_fixed(self) -> bool {
         matches!(self, Self::Me | Self::Settings)
     }
 
-    pub fn editable_in(self, layout: NavigationLayout) -> bool {
+    pub(crate) fn editable_in(self, layout: NavigationLayout) -> bool {
         self.is_available()
             && !self.is_fixed()
             && (layout == NavigationLayout::Bottom || self != Self::Search)
     }
 
-    pub fn reorderable_in(self, layout: NavigationLayout) -> bool {
+    pub(crate) fn reorderable_in(self, layout: NavigationLayout) -> bool {
         self.editable_in(layout) && (layout == NavigationLayout::Bottom || self != Self::Messages)
     }
 

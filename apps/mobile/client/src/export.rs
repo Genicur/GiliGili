@@ -99,6 +99,22 @@ fn persist_export(
     Ok((path, filename))
 }
 
+fn write_export_bytes(
+    directory: &Path,
+    stem: &str,
+    ext: &str,
+    bytes: &[u8],
+) -> Result<(PathBuf, String), RequestError> {
+    fs::create_dir_all(directory)
+        .map_err(|error| RequestError::Unavailable(format!("无法创建导出目录：{error}")))?;
+    let mut temp = NamedTempFile::new_in(directory)
+        .map_err(|error| RequestError::Unavailable(format!("无法创建临时文件：{error}")))?;
+    temp.as_file_mut()
+        .write_all(bytes)
+        .map_err(|error| RequestError::Unavailable(format!("无法写入媒体文件：{error}")))?;
+    persist_export(directory, stem, ext, temp)
+}
+
 pub fn save_original_image_in_dir(
     directory: &Path,
     url: &str,
@@ -106,14 +122,7 @@ pub fn save_original_image_in_dir(
 ) -> Result<SavedMedia, RequestError> {
     let (ext, mime) = image_format_meta(bytes)?;
     let (stem, _) = media_stem_and_ext(url, "bilibili-image", ext);
-    fs::create_dir_all(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建导出目录：{error}")))?;
-    let mut temp = NamedTempFile::new_in(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建临时文件：{error}")))?;
-    temp.as_file_mut()
-        .write_all(bytes)
-        .map_err(|error| RequestError::Unavailable(format!("无法写入原图：{error}")))?;
-    let (path, filename) = persist_export(directory, &stem, ext, temp)?;
+    let (path, filename) = write_export_bytes(directory, &stem, ext, bytes)?;
     Ok(SavedMedia {
         path,
         filename,
@@ -463,33 +472,11 @@ pub fn save_png_in_dir(
     filename: &str,
     bytes: &[u8],
 ) -> Result<(PathBuf, String), RequestError> {
-    fs::create_dir_all(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建导出目录：{error}")))?;
     let stem = filename
         .strip_suffix(".png")
         .or_else(|| filename.strip_suffix(".PNG"))
         .unwrap_or(filename);
-    let mut path = ui_model::export::unique_path_candidate(directory, stem, "png", 0);
-    for index in 1..1000u32 {
-        if !path.exists() {
-            break;
-        }
-        path = ui_model::export::unique_path_candidate(directory, stem, "png", index);
-    }
-    let mut temp = NamedTempFile::new_in(directory)
-        .map_err(|error| RequestError::Unavailable(format!("无法创建临时图片文件：{error}")))?;
-    temp.as_file_mut()
-        .write_all(bytes)
-        .map_err(|error| RequestError::Unavailable(format!("无法写入 PNG 图片：{error}")))?;
-    let _: File = temp.persist(&path).map_err(|error| {
-        RequestError::Unavailable(format!("无法保存 PNG 图片：{}", error.error))
-    })?;
-    let actual_name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(filename)
-        .to_owned();
-    Ok((path, actual_name))
+    write_export_bytes(directory, stem, "png", bytes)
 }
 
 fn post_row(post: &Post, depth: usize, images: Vec<RgbaImage>) -> ExportRow {
@@ -533,6 +520,16 @@ fn post_row(post: &Post, depth: usize, images: Vec<RgbaImage>) -> ExportRow {
     }
 }
 
+fn decode_export_thumbnail(bytes: &[u8]) -> Option<RgbaImage> {
+    match ui_model::export::decode_bounded_image(bytes) {
+        Ok(decoded) => Some(decoded.thumbnail(800, 500).into_rgba8()),
+        Err(error) => {
+            log::warn!("dynamic export decode failed: {error}");
+            None
+        }
+    }
+}
+
 pub fn export_dynamic_long_image(
     app: &Application,
     post: &Post,
@@ -560,10 +557,11 @@ pub fn export_dynamic_long_image(
         let mut images = Vec::new();
         for picture in row.pictures.iter().take(MAX_EXPORT_PICTURES) {
             match app.catalog().original_cover(&picture.url) {
-                Ok(bytes) => match image::load_from_memory(&bytes) {
-                    Ok(decoded) => images.push(decoded.thumbnail(800, 500).into_rgba8()),
-                    Err(error) => log::warn!("dynamic export decode failed: {error}"),
-                },
+                Ok(bytes) => {
+                    if let Some(decoded) = decode_export_thumbnail(&bytes) {
+                        images.push(decoded);
+                    }
+                }
                 Err(error) => {
                     log::warn!("dynamic export image fetch failed: {}", error.diagnostic())
                 }
@@ -690,5 +688,50 @@ mod tests {
         assert!(
             save_live_photo_in_dir(dir.path(), "http://bad.example/a.mp4", |_, _| Ok(())).is_err()
         );
+    }
+
+    #[test]
+    fn dynamic_export_skips_oversized_and_disallowed_images_safely() {
+        let mut valid_png = Vec::new();
+        image::RgbaImage::from_pixel(16, 10, image::Rgba([20, 40, 60, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut valid_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&4097u32.to_be_bytes());
+        ihdr.extend_from_slice(&4097u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let chunk = |kind: &[u8; 4], payload: &[u8]| {
+            let mut out = Vec::with_capacity(12 + payload.len());
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(payload);
+            let mut crc = 0xffff_ffff_u32;
+            for &byte in kind.iter().chain(payload.iter()) {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            out.extend_from_slice(&(!crc).to_be_bytes());
+            out
+        };
+        let mut oversized_png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        oversized_png.extend_from_slice(&chunk(b"IHDR", &ihdr));
+        oversized_png.extend_from_slice(&chunk(b"IDAT", &[0]));
+        oversized_png.extend_from_slice(&chunk(b"IEND", &[]));
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+
+        let payloads: [&[u8]; 4] = [&valid_png, &oversized_png, &ico_header, &exr_header];
+        let decoded: Vec<_> = payloads
+            .into_iter()
+            .filter_map(decode_export_thumbnail)
+            .collect();
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].dimensions(), (800, 500));
     }
 }

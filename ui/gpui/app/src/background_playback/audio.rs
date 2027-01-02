@@ -255,7 +255,12 @@ impl MainView {
         );
         let cover = cover.filter(|_| layout.center >= 200.);
         let title_width = layout.title_width(cover.is_some()) * scale;
-        let spectrum = player::spectrum(meter, palette.accent, window, cx);
+        let spectrum = player::spectrum(meter, palette, window, cx);
+        let secondary = if palette.is_dark() {
+            rgb(palette.ink).blend(rgb(palette.muted).opacity(0.15))
+        } else {
+            rgb(palette.ink)
+        };
         let mut popup = |id, button, kind| {
             let body = if self.audio_menu.is_open_for(kind) {
                 content.take().map(|body| ui::theme::PlayerTheme::scope(body, cx))
@@ -418,7 +423,8 @@ impl MainView {
                                     .text_center()
                                     .text_xs()
                                     .line_height(ui::rem(16.))
-                                    .text_color(rgb(palette.muted))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(secondary)
                                     .child(line)
                             })),
                     )
@@ -446,7 +452,8 @@ impl MainView {
                             .flex_none()
                             .text_xs()
                             .font_features(ui::tabular_numbers())
-                            .text_color(rgb(palette.muted))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(secondary)
                             .child(time),
                     )
                 })

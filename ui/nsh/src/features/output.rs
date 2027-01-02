@@ -8,6 +8,44 @@ const PINCH_SPREAD_SCALE: f32 = 1.22;
 const PINCH_SHRINK_SCALE: f32 = 0.80;
 const PINCH_MIN_DELTA_DP: f32 = 28.;
 const PINCH_MIN_START_SPAN_DP: f32 = 12.;
+const FULLSCREEN_SWIPE_DP: f32 = 56.;
+
+pub(super) fn follow_rotation(
+    shell: Shell,
+    aspect: impl Fn() -> f32 + 'static,
+    set_full: impl Fn(bool) + 'static,
+) {
+    use crate::policy::PhoneOrientation;
+
+    let last = stored(None);
+    effect(move || {
+        let policy = shell.policy();
+        let can_rotate = shell.can_rotate.get();
+        if lifecycle() == Lifecycle::Background || shell.in_pip.get() {
+            return;
+        }
+        let Some(orientation) = policy.phone_orientation() else {
+            return;
+        };
+        let previous = last.replace(Some(orientation));
+        if previous == Some(orientation) || shell.take_manual_rotation() {
+            return;
+        }
+        untracked(|| {
+            if keyboard_height().0 > policy.safe_area.bottom
+                || !policy.follows_rotation(can_rotate, aspect())
+                || shell.orientation_locked_untracked()
+            {
+                return;
+            }
+            match orientation {
+                PhoneOrientation::Landscape => set_full(true),
+                PhoneOrientation::Portrait if previous.is_some() => set_full(false),
+                PhoneOrientation::Portrait => {}
+            }
+        });
+    });
+}
 
 pub(super) fn fit_index(fit: PictureFit) -> usize {
     FITS.iter().position(|p| p.0 == fit).unwrap_or_default()
@@ -25,6 +63,43 @@ pub(super) fn level_zone(fraction: f32) -> Option<Channel> {
         Some(Channel::Brightness)
     } else {
         None
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct FullscreenSwipe {
+    x: f32,
+    y: f32,
+}
+
+impl FullscreenSwipe {
+    pub(super) fn start(point: &TouchPoint, fraction: f32) -> Option<Self> {
+        (point.pointer_type == PointerType::Touch && level_zone(fraction).is_none()).then_some(
+            Self {
+                x: point.page.x.0,
+                y: point.page.y.0,
+            },
+        )
+    }
+
+    pub(super) fn finish(
+        self,
+        point: &TouchPoint,
+        shell: Shell,
+        fullscreen: bool,
+        set_full: impl FnOnce(bool),
+    ) {
+        let dx = point.page.x.0 - self.x;
+        let dy = point.page.y.0 - self.y;
+        let distance = if fullscreen { -dy } else { dy };
+        if distance >= FULLSCREEN_SWIPE_DP && distance > dx.abs() * 1.5 {
+            shell.note_touch_input();
+            crate::kit::trigger_haptic(
+                shell.policy_untracked(),
+                Haptic::Impact(HapticImpact::Light),
+            );
+            set_full(!fullscreen);
+        }
     }
 }
 
@@ -459,6 +534,55 @@ impl Levels {
         };
         Some(indicator.map(crate::kit::transition::fade(120.)))
     }
+}
+
+pub(super) fn set_audio_delay(shell: Shell, save: Task, dirty: Stored<Option<i32>>, ms: i32) {
+    let next = media_core::playback::normalize_audio_delay_ms(ms);
+    if shell.preferences.with_untracked(|p| p.audio_delay_ms) == next {
+        return;
+    }
+    shell.preferences.update(|p| p.audio_delay_ms = next);
+    dirty.replace(Some(next));
+    let client = shell.client.get();
+    save.start(async move {
+        timer(Duration::from_millis(250)).await;
+        if dirty.get() == Some(next) {
+            dirty.replace(None);
+            let _ = client.set_audio_delay_ms(next).await;
+        }
+    });
+}
+
+pub(super) fn flush_audio_delay(shell: Shell, save: Task, dirty: Stored<Option<i32>>) {
+    save.cancel();
+    if let Some(ms) = dirty.replace(None) {
+        let client = shell.client.get();
+        shell.owner.run(|| {
+            spawn(async move {
+                let _ = client.set_audio_delay_ms(ms).await;
+            });
+        });
+    }
+}
+
+pub(super) fn terminal_target() -> View {
+    view()
+        .role(AccessibilityRole::Button)
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .h(crate::terminal_cell().height)
+        .hover(|v| v.bg(tokens::HOVER))
+        .active(|v| v.bg(tokens::SELECTION))
+        .focus_visible(|v| v.bg(tokens::ACCENT_FILL))
+}
+
+pub(super) fn terminal_action(caption: &'static str, press: impl Fn() + 'static) -> View {
+    terminal_target()
+        .label(caption)
+        .on_press(press)
+        .child(label(caption, 14., tokens::INK))
 }
 
 #[cfg(test)]

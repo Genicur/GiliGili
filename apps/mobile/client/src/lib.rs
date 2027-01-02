@@ -7,19 +7,16 @@ pub mod updates;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use in_memory_fixture::in_memory_replay_application;
-
-pub mod article {
-    pub use crate::export;
-    pub use nsh_client::article::*;
-}
+#[cfg(feature = "test-fixtures")]
+pub use storage::credentials;
 
 pub use nsh_client::{
     BackgroundProgress, Client, Diagnostics, Executor, InlineExecutor, Job, LocalStore,
     MediaExporter, MemoryLocalStore, NetworkKind, NetworkState, NoopDiagnostics, OfflineService,
-    Queue, Runtime, UpdateInstaller, account, backup, blocks, captions, cast, catalog, comments,
-    continue_watching, creator, history, incoming, island, library, live, live_chat, media_artwork,
-    messages, mine, overlay, playback, playlist, preferences, replies, rich, runtime, search,
-    series, snapshots, social, sponsor, subjects, timeline, watch, watched, web,
+    Queue, Runtime, UpdateInstaller, account, article, backup, blocks, captions, cast, catalog,
+    comments, continue_watching, creator, history, incoming, island, library, live, live_chat,
+    media_artwork, messages, mine, overlay, playback, playlist, preferences, replies, rich,
+    runtime, search, series, snapshots, social, sponsor, subjects, timeline, watch, watched, web,
 };
 
 use std::{
@@ -677,7 +674,36 @@ fn map_slot(slot: Slot) -> storage::settings::assets::Slot {
     }
 }
 
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    feature = "test-fixtures"
+))]
+impl backup::ServerStore for NativeLocalStore {
+    fn load(&self) -> Result<app_core::backup::WebDavPrefs, RequestError> {
+        storage::settings::webdav::load().map_err(|_| {
+            RequestError::Retryable("无法读取本机 WebDAV 配置，请重新进入页面或重新填写。".into())
+        })
+    }
+
+    fn save(&self, prefs: &app_core::backup::WebDavPrefs) -> Result<(), RequestError> {
+        storage::settings::webdav::save(prefs)
+            .map_err(|_| RequestError::Retryable("无法更新本机 WebDAV 配置，请重试。".into()))
+    }
+}
+
 impl LocalStore for NativeLocalStore {
+    #[cfg(any(
+        target_os = "android",
+        target_os = "ios",
+        target_os = "tvos",
+        feature = "test-fixtures"
+    ))]
+    fn webdav(&self) -> Option<&dyn backup::ServerStore> {
+        Some(self)
+    }
+
     fn load_settings(&self) -> Result<Value, RequestError> {
         storage::settings::load::<Value>().map_err(|_| file_error())
     }

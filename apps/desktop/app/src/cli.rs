@@ -81,6 +81,12 @@ fn component(mode: LaunchMode, pin: Option<&str>) -> Result<Command, String> {
         }
     })
     .map_err(|error| format!("无法准备{}组件：{error}。请重试或更新 GiliGili。", mode.label()))?;
+    #[cfg(windows)]
+    if let Some(root) = platform::package::portable_root() {
+        let mut command = Command::new(path);
+        command.env(storage::COMPONENT_PORTABLE_ROOT, root);
+        return Ok(command);
+    }
     Ok(Command::new(path))
 }
 

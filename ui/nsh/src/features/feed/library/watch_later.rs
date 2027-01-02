@@ -532,79 +532,46 @@ impl BatchMenu {
     }
 
     fn apply_delete(self) {
-        let b = self.b;
-        let aids = self.aids.get();
-        let count = aids.len();
-        let removed_set: HashSet<NonZeroU64> = aids.iter().copied().collect();
-        let epoch = b.shell.identity_epoch.get_untracked();
-        let client = b.shell.client.get();
-        let owner = self.task.owner;
-        self.busy.replace(true);
-        self.picker.set("正在移除所选视频…", Vec::new(), None);
-        Owner::detached().run(|| {
-            spawn(async move {
-                let result = client
-                    .write(move |app| {
-                        let uid = engagement::interaction_account(app)?;
-                        engagement::delete_watch_later_batch(app, uid, &aids)
-                    })
-                    .await;
-                if b.shell.identity_epoch.try_get() != Some(epoch) {
-                    return;
-                }
-                if owner.is_live() {
-                    b.sheet.set(None);
-                }
-                match result {
-                    Ok(()) => {
-                        let keys: HashSet<String> = b.rows.with(|rows| {
-                            rows.items
-                                .iter()
-                                .filter(|card| {
-                                    rows.watch_later_aids
-                                        .get(&card.target.key())
-                                        .is_some_and(|aid| removed_set.contains(aid))
-                                        || matches!(
-                                            &card.target,
-                                            Target::Online(link)
-                                                if matches!(
-                                                    link.id,
-                                                    app_core::links::VideoId::Av(aid)
-                                                        if removed_set.contains(&aid)
-                                                )
-                                        )
-                                })
-                                .map(|card| card.target.key())
-                                .collect()
-                        });
-                        b.watch_later_changed();
-                        b.remove_cards(|card| keys.contains(&card.target.key()));
-                        self.batch.finish();
-                        b.notify(format!("已从稍后再看删除 {count} 项"));
-                    }
-                    Err(RequestError::SignIn(_)) => b.sheet.set(Some(Sheet::Account)),
-                    Err(error) => b.notify(describe(&error)),
-                }
-            });
-        });
+        self.apply_batch(BatchOp::Delete);
     }
 
     fn apply_transfer(self, destination: NonZeroU64, transfer: WatchLaterTransfer) {
+        self.apply_batch(BatchOp::Transfer(destination, transfer));
+    }
+
+    fn apply_batch(self, op: BatchOp) {
         let b = self.b;
         let aids = self.aids.get();
         let count = aids.len();
-        let moved_set: HashSet<NonZeroU64> = aids.iter().copied().collect();
+        let target_set: HashSet<NonZeroU64> = aids.iter().copied().collect();
         let epoch = b.shell.identity_epoch.get_untracked();
         let client = b.shell.client.get();
         let owner = self.task.owner;
+        let progress = match op {
+            BatchOp::Delete => "正在移除所选视频…",
+            BatchOp::Transfer(_, _) => "正在整理稍后再看…",
+        };
         self.busy.replace(true);
-        self.picker.set("正在整理稍后再看…", Vec::new(), None);
+        self.picker.set(progress, Vec::new(), None);
         Owner::detached().run(|| {
             spawn(async move {
                 let result = client
                     .write(move |app| {
                         let uid = engagement::interaction_account(app)?;
-                        engagement::transfer_watch_later(app, uid, &aids, destination, transfer)
+                        match op {
+                            BatchOp::Delete => {
+                                engagement::delete_watch_later_batch(app, uid, &aids)
+                            }
+                            BatchOp::Transfer(destination, transfer) => {
+                                engagement::transfer_watch_later(
+                                    app,
+                                    uid,
+                                    &aids,
+                                    destination,
+                                    transfer,
+                                )
+                            }
+                        }
                     })
                     .await;
                 if b.shell.identity_epoch.try_get() != Some(epoch) {
@@ -615,21 +582,24 @@ impl BatchMenu {
                 }
                 match result {
                     Ok(()) => {
-                        if matches!(transfer, WatchLaterTransfer::Move) {
+                        if matches!(
+                            op,
+                            BatchOp::Delete | BatchOp::Transfer(_, WatchLaterTransfer::Move)
+                        ) {
                             let keys: HashSet<String> = b.rows.with(|rows| {
                                 rows.items
                                     .iter()
                                     .filter(|card| {
                                         rows.watch_later_aids
                                             .get(&card.target.key())
-                                            .is_some_and(|aid| moved_set.contains(aid))
+                                            .is_some_and(|aid| target_set.contains(aid))
                                             || matches!(
                                                 &card.target,
                                                 Target::Online(link)
                                                     if matches!(
                                                         link.id,
                                                         app_core::links::VideoId::Av(aid)
-                                                            if moved_set.contains(&aid)
+                                                            if target_set.contains(&aid)
                                                     )
                                             )
                                     })
@@ -640,9 +610,14 @@ impl BatchMenu {
                             b.remove_cards(|card| keys.contains(&card.target.key()));
                         }
                         self.batch.finish();
-                        b.notify(match transfer {
-                            WatchLaterTransfer::Copy => format!("已复制 {count} 项到收藏夹"),
-                            WatchLaterTransfer::Move => format!("已移动 {count} 项到收藏夹"),
+                        b.notify(match op {
+                            BatchOp::Delete => format!("已从稍后再看删除 {count} 项"),
+                            BatchOp::Transfer(_, WatchLaterTransfer::Copy) => {
+                                format!("已复制 {count} 项到收藏夹")
+                            }
+                            BatchOp::Transfer(_, WatchLaterTransfer::Move) => {
+                                format!("已移动 {count} 项到收藏夹")
+                            }
                         });
                     }
                     Err(RequestError::SignIn(_)) => b.sheet.set(Some(Sheet::Account)),
@@ -651,4 +626,10 @@ impl BatchMenu {
             });
         });
     }
+}
+
+#[derive(Clone, Copy)]
+enum BatchOp {
+    Delete,
+    Transfer(NonZeroU64, WatchLaterTransfer),
 }

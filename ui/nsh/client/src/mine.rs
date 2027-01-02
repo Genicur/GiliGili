@@ -56,21 +56,6 @@ fn unfinished(progress: Option<Progress>, duration: Option<Duration>) -> bool {
         if !elapsed.is_zero() && duration.is_none_or(|total| total.is_zero() || elapsed < total))
 }
 
-pub async fn history_preview(
-    client: &Client,
-    route: Browse,
-    unfinished_only: bool,
-) -> Result<HistoryPreview, RequestError> {
-    history_preview_with_mode(
-        client,
-        route,
-        unfinished_only,
-        SnapshotLoad::Open,
-        Priority::Interactive,
-    )
-    .await
-}
-
 pub async fn history_preview_with_mode(
     client: &Client,
     route: Browse,

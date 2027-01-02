@@ -1,6 +1,6 @@
 pub mod changes;
 pub use danmaku_core::preferences as danmaku;
-pub use app_core::feed::preferences::{self as feed, append_keywords, contains_keyword, parse_keywords};
+pub use app_core::feed::preferences::{self as feed, append_keywords, contains_keyword};
 pub mod media;
 pub use ui_model::messages::{badge as message_badge, badge::MessagePrefs};
 
@@ -336,14 +336,14 @@ impl ThemeSettings {
         }
     }
 
-    pub fn light(&self) -> LightTheme {
+    fn light(&self) -> LightTheme {
         match self.selection {
             ThemeSelection::Preset(ThemePreset::Light(theme)) => theme,
             _ => self.light_theme.unwrap_or_default(),
         }
     }
 
-    pub fn dark(&self) -> DarkTheme {
+    fn dark(&self) -> DarkTheme {
         match self.selection {
             ThemeSelection::Preset(ThemePreset::Dark(theme)) => theme,
             _ => self.dark_theme.unwrap_or_default(),
@@ -511,7 +511,7 @@ impl FeedWidth {
         self.auto
     }
 
-    pub fn with_auto(self, auto: bool) -> Self {
+    fn with_auto(self, auto: bool) -> Self {
         Self { auto, ..self }
     }
 
@@ -1032,6 +1032,8 @@ mod tests {
         use platform::desktop::WindowControls;
         let mut settings: Settings = serde_json::from_str(r#"{"window":{"tray":true}}"#).unwrap();
         assert_eq!(settings.window.toolbar_height, 42);
+        assert!(!settings.window.separate_player);
+        settings.window.separate_player = true;
         assert_eq!(settings.window.controls, WindowControls::Auto);
         settings.window.toolbar_height = 80;
         settings.window.sidebar.hidden = true;
@@ -1043,6 +1045,7 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&settings).unwrap()).unwrap();
         restored.normalize();
         assert_eq!(restored.window.sidebar, settings.window.sidebar);
+        assert!(restored.window.separate_player);
         assert_eq!(restored.window.controls, WindowControls::Hide);
         assert_eq!(restored.window.toolbar_height, 56);
         restored.window.sidebar.width = 240;

@@ -100,12 +100,17 @@ impl ThumbnailTarget {
     fn decode(self, bytes: &[u8], longest_edge: Option<u32>) -> Option<Preview> {
         let dimensions = |raw| longest_edge.map_or(raw, |edge| scaled_dimensions(raw, edge));
         if image::guess_format(bytes).ok()? == ImageFormat::Gif {
-            let decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
+            let mut decoder = GifDecoder::new(Cursor::new(bytes)).ok()?;
             let (width, height) = decoder.dimensions();
             if width.min(height) == 0 {
                 return None;
             }
             if u64::from(width) * u64::from(height) <= MAX_GIF_PIXELS {
+                let mut limits = image::Limits::default();
+                limits.max_image_width = Some(width);
+                limits.max_image_height = Some(height);
+                limits.max_alloc = Some(u64::from(width) * u64::from(height) * 12);
+                decoder.set_limits(limits).ok()?;
                 let dimensions = dimensions((width, height));
                 let single = matches!(self, Self::Single { .. });
                 let (w, h, crop) = thumbnail_layout(single, Some(dimensions));
@@ -546,5 +551,24 @@ mod tests {
         assert_eq!(centered.dimensions(), (3, 3));
         assert_eq!(tall.get_pixel(0, 0), Rgba([255, 0, 0, 255]));
         assert_eq!(centered.get_pixel(0, 0), Rgba([0, 0, 255, 255]));
+    }
+
+    #[test]
+    fn gif_thumbnail_rejects_oversized_subframe_before_allocating() {
+        let mut payload = b"GIF89a".to_vec();
+        payload.extend_from_slice(&16u16.to_le_bytes());
+        payload.extend_from_slice(&16u16.to_le_bytes());
+        payload.extend_from_slice(&[0x80, 0x00, 0x00, 0, 0, 0, 255, 255, 255]);
+        payload.push(0x2c);
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&0u16.to_le_bytes());
+        payload.extend_from_slice(&u16::MAX.to_le_bytes());
+        payload.extend_from_slice(&u16::MAX.to_le_bytes());
+        payload.extend_from_slice(&[0x00, 0x02, 0x02, 0x4c, 0x01, 0x00, 0x3b]);
+
+        let grid = ThumbnailTarget::Grid(cover_size(px(96.), px(96.), 1.));
+        let single = ThumbnailTarget::Single { dimensions: None, scale_bits: 1_f32.to_bits() };
+        assert!(grid.decode(&payload, None).is_none());
+        assert!(single.decode(&payload, None).is_none());
     }
 }

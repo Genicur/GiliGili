@@ -16,13 +16,18 @@ use nsh_client::{
 };
 use nsh_core::{Command, platform::Os, prelude::*};
 use nsh_engine::EngineConfig;
-use nsh_testing::{DragOptions, Headless, windowed_root};
+use nsh_testing::{DragOptions, Headless, TouchAction, TouchPointer, windowed_root};
 use serde_json::json;
 use ui_model::notes::Page;
 
 use super::*;
+use crate::features::output::Channel;
 
 fn sample_upload(with_owner: bool) -> Arc<Detail> {
+    upload_with_aspect(with_owner, None)
+}
+
+fn upload_with_aspect(with_owner: bool, display_aspect: Option<f32>) -> Arc<Detail> {
     let bvid = match Bvid::parse("BV1et411b73Z") {
         Some(v) => v,
         None => unreachable!(),
@@ -57,7 +62,7 @@ fn sample_upload(with_owner: bool) -> Arc<Detail> {
         interactive: false,
         redirected_episode: None,
         parts: vec![VideoPart {
-            display_aspect: None,
+            display_aspect,
             number: NonZeroU32::MIN,
             cid: NonZeroU64::new(7001).unwrap_or(NonZeroU64::MIN),
             title: "第一话".into(),
@@ -78,10 +83,11 @@ pub(in crate::features) fn render_upload(
     shell: Shell,
     nav: Navigation,
     browser: feed::Browser,
+    aspect: Option<f32>,
 ) -> View {
     let details = Details::new(
         shell,
-        sample_upload(true),
+        upload_with_aspect(true, aspect),
         nav,
         stored(Rc::new(|_, _| {})),
         Some(browser),
@@ -92,10 +98,23 @@ pub(in crate::features) fn render_upload(
             watch_later: false,
         },
     );
-    details
-        .player
-        .set_active_for_test(media_core::playback::Mode::Video);
-    details.render()
+    let from_card = nav.opening_card();
+    if from_card {
+        spawn(async move {
+            details
+                .player
+                .set_video_state_for_test(media_core::playback::Mode::Video, false);
+        });
+    } else {
+        details
+            .player
+            .set_active_for_test(media_core::playback::Mode::Video);
+    }
+    let page = details.render_entering(player::Entrance {
+        card_opened: from_card.then(nsh_core::time::now),
+        ..Default::default()
+    });
+    nav.card_page(shell.ui_ctx, page.test_id("detail").absolute().inset_0())
 }
 
 fn render_fixture(shell: Shell, detail: Arc<Detail>) -> View {
@@ -297,9 +316,12 @@ fn render_fixture(shell: Shell, detail: Arc<Detail>) -> View {
             d.player.set_full(full);
         }
     });
-    on_host_event("test.active", move |_| {
+    on_host_event("test.active", move |value| {
         d.player
             .set_active_for_test(media_core::playback::Mode::Video);
+        if let Some(seconds) = value.get("resume").and_then(|v| v.as_u64()) {
+            d.player.show_resume_for_test(seconds);
+        }
     });
     d.render()
 }
@@ -1217,8 +1239,26 @@ fn adjacent_reactions_keep_full_touch_targets_without_filling_the_row() -> Resul
     Ok(())
 }
 
+fn check_fullscreen_tools(ui: &Headless) -> Result<(), String> {
+    for duplicate in [
+        "id:more-quality",
+        "id:more-video-route",
+        "id:more-audio-route",
+        "id:more-translation",
+        "id:more-speed",
+        "id:more-danmaku-list",
+        "id:more-captions",
+        "id:more-rotate",
+        "id:more-orientation",
+        "id:more-lock",
+    ] {
+        assert!(!ui.screen().matches(duplicate)?, "unexpected {duplicate}");
+    }
+    Ok(())
+}
+
 #[test]
-fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
+fn tablet_upload_exposes_actions_and_keeps_fullscreen_tools_separate() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(1280., 800., 800)?;
     ui.wait_for("id:detail-more")?;
     for id in [
@@ -1246,24 +1286,7 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
     ui.wait_for("id:player-drawer-danmaku")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
-    for removed in [
-        "id:more-exit-full",
-        "id:more-enter-full",
-        "id:more-quality",
-        "id:more-video-route",
-        "id:more-audio-route",
-        "id:more-translation",
-        "id:more-speed",
-        "id:more-danmaku-list",
-        "id:more-captions",
-        "id:more-sound",
-        "id:more-decode",
-        "id:more-rotate",
-        "id:more-orientation",
-        "id:more-lock",
-    ] {
-        assert!(ui.screen().id(removed).is_err(), "unexpected {removed}");
-    }
+    check_fullscreen_tools(&ui)?;
     assert!(ui.screen().id("id:more-super-resolution").is_ok());
     send_key(&mut ui, "back")?;
     ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
@@ -1271,33 +1294,19 @@ fn tablet_upload_non_regression_menus_and_action_bar() -> Result<(), String> {
 }
 
 #[test]
-fn touch_video_switches_fullscreen_from_bottom_bar_and_more() -> Result<(), String> {
+fn fullscreen_buttons_do_not_toggle_playback() -> Result<(), String> {
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("label:进入全屏")?;
-    ui.press("id:player-more")?;
-    ui.wait_for("id:player-more-tools")?;
-    assert!(ui.screen().id("id:more-enter-full").is_err());
-    send_key(&mut ui, "back")?;
-    ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
-    ui.press("label:进入全屏")?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
-    assert!(
-        ui.screen()
-            .id("id:player-bottom-bar >> label:退出全屏")
-            .is_ok()
-    );
-    ui.press("id:player-more")?;
-    ui.wait_for("id:player-more-tools")?;
-    assert!(ui.screen().id("id:more-exit-full").is_err());
-    send_key(&mut ui, "back")?;
-    ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
-    ui.press("id:player-exit-fullscreen")?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
-    assert!(ui.screen().id("label:进入全屏").is_ok());
-    ui.press("label:进入全屏")?;
-    ui.wait_for("id:player-exit-fullscreen")?;
-    ui.press("id:player-bottom-bar >> label:退出全屏")?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    ui.send_host_event("test.active", json!(true))?;
+    ui.clear_commands();
+    for exit in [
+        "id:player-exit-fullscreen",
+        "id:player-bottom-bar >> label:退出全屏",
+    ] {
+        ui.press("label:进入全屏")?;
+        ui.press(exit)?;
+        ui.wait_for("label:进入全屏")?;
+    }
     assert!(!ui.screen().commands().iter().any(|(_, cmd)| {
         matches!(cmd, Command::Native { name, .. } if name.as_ref() == "toggle")
     }));
@@ -1394,11 +1403,48 @@ fn tablet_caption_controls_follow_tracks_and_presentation() -> Result<(), String
     Ok(())
 }
 
+fn player_level(ui: &Headless, name: &str) -> Result<f64, String> {
+    ui.screen()
+        .native_component("id:native-player")?
+        .and_then(|player| player.props.get(name)?.as_f64())
+        .ok_or_else(|| format!("missing player {name}"))
+}
+
+fn drag_level(
+    ui: &mut Headless,
+    channel: Channel,
+    dy_fraction: f32,
+    end: TouchAction,
+) -> Result<(), String> {
+    let size = ui
+        .screen()
+        .layout("id:player-stage")?
+        .ok_or("missing player-stage")?
+        .bounds
+        .size;
+    let x = size.width
+        * match channel {
+            Channel::Volume => 0.8,
+            Channel::Brightness => 0.2,
+        };
+    let y = size.height * 0.5;
+    ui.touch(&[TouchPointer::new(
+        1,
+        vec![
+            TouchAction::Down {
+                target: "id:player-stage".into(),
+                position: Some(point(x, y)),
+            },
+            TouchAction::Move {
+                position: point(x, y + size.height * dy_fraction),
+            },
+            end,
+        ],
+    )])
+}
+
 #[test]
 fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), String> {
-    use nsh_core::geometry::point;
-    use nsh_testing::{TouchAction, TouchPointer};
-
     for (width, height, smallest) in [(320., 690., 320), (915., 412., 412), (1280., 800., 800)] {
         let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(width, height, smallest)?;
         if width > height {
@@ -1436,31 +1482,7 @@ fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), Strin
         ui.wait_for_gone("id:player-options", Duration::from_secs(2))?;
         ui.screen().id("label:静音")?;
         let time = ui.screen().layout("id:player-time")?.ok_or("time")?.bounds;
-        ui.press("id:player-more")?;
-        ui.wait_for("id:player-more-tools")?;
-        assert!(ui.screen().id("id:more-sound").is_err());
-        send_key(&mut ui, "back")?;
-        ui.wait_for_gone("id:player-more-tools", Duration::from_secs(2))?;
-        let bounds = ui
-            .screen()
-            .layout("id:player-stage")?
-            .ok_or("stage")?
-            .bounds;
-        let x = bounds.size.width.0 * 0.8;
-        let y = bounds.size.height.0 * 0.5;
-        ui.touch(&[TouchPointer::new(
-            1,
-            vec![
-                TouchAction::Down {
-                    target: "id:player-stage".into(),
-                    position: Some(point(px(x), px(y))),
-                },
-                TouchAction::Move {
-                    position: point(px(x), px(y + bounds.size.height.0)),
-                },
-                TouchAction::Up,
-            ],
-        )])?;
+        drag_level(&mut ui, Channel::Volume, 1., TouchAction::Up)?;
         ui.wait_for("label:取消静音")?;
         let button = ui.screen().layout("label:取消静音")?.ok_or("unmute")?;
         assert!(!button.hidden && !button.clipped);
@@ -1472,19 +1494,6 @@ fn touch_video_toggles_sound_in_place_and_holds_for_volume() -> Result<(), Strin
         assert!(ui.screen().id("id:player-options").is_err());
         assert!(ui.screen().id("label:取消静音").is_err());
         ui.screen().id("label:静音")?;
-        ui.touch(&[TouchPointer::new(
-            2,
-            vec![
-                TouchAction::Down {
-                    target: "id:player-stage".into(),
-                    position: Some(point(px(x), px(y))),
-                },
-                TouchAction::Move {
-                    position: point(px(x), px(y - bounds.size.height.0)),
-                },
-                TouchAction::Up,
-            ],
-        )])?;
     }
     Ok(())
 }
@@ -1645,7 +1654,6 @@ fn phone_player_tools_and_quality_use_compact_controls() -> Result<(), String> {
     ui.wait_for("id:player-more")?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
-    assert!(ui.screen().id("id:more-decode").is_err());
     assert!(ui.screen().id("id:more-super-resolution").is_err());
     assert!(ui.screen().id("id:more-quality").is_err());
     let grid = ui.screen().layout("id:player-tools-grid")?.ok_or("grid")?;
@@ -1771,25 +1779,8 @@ fn phone_landscape_fullscreen_more_omits_hud_and_submenu_duplicates() -> Result<
     ui.back()?;
     ui.press("id:player-more")?;
     ui.wait_for("id:player-more-tools")?;
-    for removed in [
-        "id:more-exit-full",
-        "id:more-enter-full",
-        "id:more-quality",
-        "id:more-video-route",
-        "id:more-audio-route",
-        "id:more-translation",
-        "id:more-speed",
-        "id:more-danmaku-list",
-        "id:more-captions",
-        "id:more-sound",
-        "id:more-super-resolution",
-        "id:more-decode",
-        "id:more-rotate",
-        "id:more-orientation",
-        "id:more-lock",
-    ] {
-        assert!(ui.screen().id(removed).is_err(), "unexpected {removed}");
-    }
+    check_fullscreen_tools(&ui)?;
+    assert!(ui.screen().id("id:more-super-resolution").is_err());
     for kept in [
         "id:more-end",
         "id:more-timer",
@@ -1898,11 +1889,24 @@ fn render_parts_fixture(shell: Shell, video: VideoDetail) -> View {
 
 #[component]
 fn PhonePortraitUpload() -> impl IntoElement {
-    crate::with_shell(|shell| {
-        let mut video = sample_upload(true).video.clone();
-        video.parts[0].display_aspect = Some(9. / 16.);
-        render_fixture(shell, Arc::new(Detail::upload_fixture(video)))
-    })
+    crate::with_shell(|shell| render_fixture(shell, upload_with_aspect(true, Some(9. / 16.))))
+}
+
+#[test]
+fn known_portrait_back_stops_playback_without_opening_inline_details() -> Result<(), String> {
+    let (_dir, mut ui, log) = start_rotatable_fixture::<PhonePortraitUpload>(390., 844., 390)?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    ui.clear_commands();
+    ui.back()?;
+    assert!(ui.screen().commands().iter().any(|(_, cmd)| {
+        matches!(cmd, Command::Native { name, .. } if name.as_ref() == "stop")
+    }));
+    assert!(
+        log.lock()
+            .unwrap()
+            .contains(&("fullscreen".into(), json!(false)))
+    );
+    Ok(())
 }
 
 #[test]
@@ -2195,6 +2199,10 @@ fn AudioBrowser() -> impl IntoElement {
                             watch_later: false,
                         },
                     );
+                    on_host_event("test.active", move |_| {
+                        d.player
+                            .set_active_for_test(media_core::playback::Mode::Audio);
+                    });
                     d.render()
                         .absolute()
                         .inset_0()
@@ -2203,6 +2211,35 @@ fn AudioBrowser() -> impl IntoElement {
             }))
             .child(nav.audio_queue(shell))
     })
+}
+
+#[test]
+fn audio_strip_only_meters_visible_playback_with_motion_enabled() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<AudioBrowser>(390., 844., 390)?;
+    let issued = |screen: &nsh_testing::Screen, command: &str| {
+        screen.commands().iter().any(|(_, cmd)| {
+            matches!(cmd, Command::Native { name, args }
+                if name.as_ref() == command && args.as_i64() == Some(1))
+        })
+    };
+    ui.wait_for("id:audio-strip")?;
+    assert!(!issued(ui.screen(), "audioMeter"));
+    ui.send_host_event("test.active", json!(true))?;
+    ui.wait_for("id:audio-waveform")?;
+    assert!(issued(ui.screen(), "audioMeter"));
+    ui.clear_commands();
+    ui.set_environment("reduce motion", |env| env.reduce_motion = true)?;
+    ui.wait_for_gone("id:audio-waveform", Duration::from_secs(2))?;
+    assert!(issued(ui.screen(), "stopAudioMeter"));
+    ui.clear_commands();
+    ui.set_environment("restore motion", |env| env.reduce_motion = false)?;
+    ui.wait_for("id:audio-waveform")?;
+    assert!(issued(ui.screen(), "audioMeter"));
+    ui.clear_commands();
+    ui.press("id:audio-strip-resume")?;
+    ui.wait_for_gone("id:audio-waveform", Duration::from_secs(2))?;
+    assert!(issued(ui.screen(), "stopAudioMeter"));
+    Ok(())
 }
 
 #[test]
@@ -2616,57 +2653,55 @@ fn bottom_fullscreen_button_fits_and_restores_inline_playback() -> Result<(), St
     Ok(())
 }
 
+pub(super) fn pinch(ui: &mut Headless, spread: bool) -> Result<(), String> {
+    let stage = "id:player-stage";
+    let bounds = ui
+        .screen()
+        .layout(stage)?
+        .ok_or("missing player-stage")?
+        .bounds;
+    let cx = bounds.size.width.0 * 0.5;
+    let cy = bounds.size.height.0 * 0.5;
+    let (start, end) = if spread { (40., 120.) } else { (120., 40.) };
+    ui.touch(&[
+        TouchPointer::new(
+            1,
+            vec![
+                TouchAction::Down {
+                    target: stage.into(),
+                    position: Some(point(px(cx - start), px(cy))),
+                },
+                TouchAction::Move {
+                    position: point(px(cx - end), px(cy)),
+                },
+                TouchAction::Up,
+            ],
+        ),
+        TouchPointer::new(
+            2,
+            vec![
+                TouchAction::Down {
+                    target: stage.into(),
+                    position: Some(point(px(cx + start), px(cy))),
+                },
+                TouchAction::Move {
+                    position: point(px(cx + end), px(cy)),
+                },
+                TouchAction::Up,
+            ],
+        ),
+    ])
+}
+
 #[test]
 fn player_stage_pinch_controls_fullscreen_and_crop_on_phone_and_tablet() -> Result<(), String> {
     use media_core::playback::PictureFit;
-    use nsh_core::geometry::point;
-    use nsh_testing::{TouchAction, TouchPointer};
 
     fn picture_fit(ui: &Headless) -> Result<u64, String> {
         ui.screen()
             .native_component("id:native-player")?
             .and_then(|player| player.props.get("pictureFit")?.as_u64())
             .ok_or_else(|| "missing pictureFit".to_owned())
-    }
-
-    fn pinch(ui: &mut Headless, spread: bool) -> Result<(), String> {
-        let stage = "id:player-stage";
-        let bounds = ui
-            .screen()
-            .layout(stage)?
-            .ok_or("missing player-stage")?
-            .bounds;
-        let cx = bounds.size.width.0 * 0.5;
-        let cy = bounds.size.height.0 * 0.5;
-        let (start, end) = if spread { (40., 120.) } else { (120., 40.) };
-        ui.touch(&[
-            TouchPointer::new(
-                1,
-                vec![
-                    TouchAction::Down {
-                        target: stage.into(),
-                        position: Some(point(px(cx - start), px(cy))),
-                    },
-                    TouchAction::Move {
-                        position: point(px(cx - end), px(cy)),
-                    },
-                    TouchAction::Up,
-                ],
-            ),
-            TouchPointer::new(
-                2,
-                vec![
-                    TouchAction::Down {
-                        target: stage.into(),
-                        position: Some(point(px(cx + start), px(cy))),
-                    },
-                    TouchAction::Move {
-                        position: point(px(cx + end), px(cy)),
-                    },
-                    TouchAction::Up,
-                ],
-            ),
-        ])
     }
 
     let auto_fit = crate::features::output::fit_index(PictureFit::Auto) as u64;
@@ -2924,15 +2959,6 @@ fn tablet_floating_window_switches_to_player_only_and_restores_split_and_two_pan
 
 #[test]
 fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), String> {
-    use nsh_core::geometry::point;
-    use nsh_testing::{TouchAction, TouchPointer};
-
-    let read_volume = |ui: &Headless| -> Result<f64, String> {
-        ui.screen()
-            .native_component("id:native-player")?
-            .and_then(|player| player.props.get("volume")?.as_f64())
-            .ok_or_else(|| "missing player volume".to_owned())
-    };
     let wait_saved = |ui: &mut Headless, expected: u16| -> Result<(), String> {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {
@@ -2950,50 +2976,19 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
             let _ = ui.wait_until("pump", Duration::from_millis(25), |_| false);
         }
     };
-    let drag_volume = |ui: &mut Headless, dy: f32, end: TouchAction| -> Result<(), String> {
-        let bounds = ui
-            .screen()
-            .layout("id:player-stage")?
-            .ok_or("missing player-stage")?
-            .bounds;
-        let x = bounds.size.width.0 * 0.8;
-        let y = bounds.size.height.0 * 0.5;
-        ui.touch(&[TouchPointer::new(
-            1,
-            vec![
-                TouchAction::Down {
-                    target: "id:player-stage".into(),
-                    position: Some(point(px(x), px(y))),
-                },
-                TouchAction::Move {
-                    position: point(px(x), px(y + dy)),
-                },
-                end,
-            ],
-        )])
-    };
-
     let storage = crate::fixture_root();
     let remembered = {
         let (_dir, mut ui) = start_fixture_in::<PhoneWithOwner>(&storage, 1280., 800., 800)?;
         ui.wait_for("id:player-more")?;
         ui.send_host_event("test.active", json!(true))?;
-        assert_eq!(read_volume(&ui)?, 1.);
+        assert_eq!(player_level(&ui, "volume")?, 1.);
 
-        let height = ui
-            .screen()
-            .layout("id:player-stage")?
-            .ok_or("stage")?
-            .bounds
-            .size
-            .height
-            .0;
-        drag_volume(&mut ui, height * 0.35, TouchAction::Up)?;
-        let lowered = read_volume(&ui)?;
+        drag_level(&mut ui, Channel::Volume, 0.35, TouchAction::Up)?;
+        let lowered = player_level(&ui, "volume")?;
         assert!(lowered > 0. && lowered < 1.);
         ui.press("label:静音")?;
         ui.press("label:取消静音")?;
-        assert_eq!(read_volume(&ui)?, lowered);
+        assert_eq!(player_level(&ui, "volume")?, lowered);
         let expected_level = (lowered * 100.).round() as u16;
         wait_saved(&mut ui, expected_level)?;
         lowered
@@ -3003,18 +2998,10 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
         let (_dir, mut ui) = start_fixture_in::<PhoneWithOwner>(&storage, 390., 844., 390)?;
         ui.wait_for("id:player-more")?;
         ui.send_host_event("test.active", json!(true))?;
-        assert_eq!(read_volume(&ui)?, remembered);
+        assert_eq!(player_level(&ui, "volume")?, remembered);
 
-        let height = ui
-            .screen()
-            .layout("id:player-stage")?
-            .ok_or("stage")?
-            .bounds
-            .size
-            .height
-            .0;
-        drag_volume(&mut ui, height, TouchAction::Up)?;
-        assert_eq!(read_volume(&ui)?, 0.);
+        drag_level(&mut ui, Channel::Volume, 1., TouchAction::Up)?;
+        assert_eq!(player_level(&ui, "volume")?, 0.);
         wait_saved(&mut ui, 0)?;
     }
 
@@ -3022,31 +3009,23 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
         let (_dir, mut ui) = start_fixture_in::<PhoneWithOwner>(&storage, 390., 844., 390)?;
         ui.wait_for("label:取消静音")?;
         ui.send_host_event("test.active", json!(true))?;
-        assert_eq!(read_volume(&ui)?, 0.);
+        assert_eq!(player_level(&ui, "volume")?, 0.);
         ui.press("label:取消静音")?;
-        assert_eq!(read_volume(&ui)?, 0.25);
+        assert_eq!(player_level(&ui, "volume")?, 0.25);
         wait_saved(&mut ui, 25)?;
 
-        let height = ui
-            .screen()
-            .layout("id:player-stage")?
-            .ok_or("stage")?
-            .bounds
-            .size
-            .height
-            .0;
         ui.press("label:静音")?;
         ui.clear_commands();
-        drag_volume(&mut ui, -height, TouchAction::Cancel)?;
+        drag_level(&mut ui, Channel::Volume, -1., TouchAction::Cancel)?;
         ui.screen().id("label:取消静音")?;
-        assert_eq!(read_volume(&ui)?, 0.25);
-        drag_volume(&mut ui, -height, TouchAction::Up)?;
+        assert_eq!(player_level(&ui, "volume")?, 0.25);
+        drag_level(&mut ui, Channel::Volume, -1., TouchAction::Up)?;
         ui.screen().id("label:静音")?;
         assert!(ui.screen().commands().iter().any(|(_, cmd)| {
             matches!(cmd, nsh_core::Command::Native { name, args }
                 if name.as_ref() == "mute" && args.as_bool() == Some(false))
         }));
-        assert_eq!(read_volume(&ui)?, 1.);
+        assert_eq!(player_level(&ui, "volume")?, 1.);
         wait_saved(&mut ui, 100)?;
     }
 
@@ -3054,92 +3033,63 @@ fn player_remembers_volume_across_reopen_and_unmutes_from_zero() -> Result<(), S
 }
 
 #[test]
+fn restart_from_resume_seeks_to_zero_and_plays_when_paused() -> Result<(), String> {
+    let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
+    ui.wait_for("id:player-more")?;
+    ui.send_host_event("test.active", json!({"resume": 40}))?;
+    ui.native_event(
+        "id:native-player",
+        "status",
+        json!({
+            "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+            "durationMs": 120000, "positionMs": 40000, "playing": false
+        }),
+    )?;
+    ui.clear_commands();
+    ui.press("id:resume-restart")?;
+    let commands: Vec<_> = ui
+        .screen()
+        .commands()
+        .iter()
+        .filter_map(|(_, cmd)| match cmd {
+            Command::Native { name, args }
+                if matches!(name.as_ref(), "seek" | "play" | "pause" | "toggle") =>
+            {
+                Some((name.to_string(), args.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        commands,
+        [("seek".into(), json!(0)), ("play".into(), json!(null))]
+    );
+    assert!(ui.screen().id("id:resume-restart").is_err());
+    Ok(())
+}
+
+#[test]
 fn player_system_brightness_event_clears_override_and_updates_slider() -> Result<(), String> {
-    use nsh_core::geometry::point;
-    use nsh_testing::{TouchAction, TouchPointer};
-
-    let read_prop = |ui: &Headless, name: &str| -> Result<f64, String> {
-        ui.screen()
-            .native_component("id:native-player")?
-            .and_then(|player| player.props.get(name)?.as_f64())
-            .ok_or_else(|| format!("missing player {name}"))
-    };
-
     let (_dir, mut ui) = start_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("id:player-more")?;
     ui.send_host_event("test.active", json!(true))?;
-    let id = 1;
-    ui.native_event(
-        "id:native-player",
-        "status",
+    let status = |light: u8| {
         json!({
-            "id": id,
-            "phase": "ready",
-            "foreground": true,
-            "firstFrame": true,
-            "durationMs": 120000,
-            "positionMs": 0,
-            "systemLight": 60,
-            "width": 1920,
-            "height": 1080
-        }),
-    )?;
-    assert_eq!(read_prop(&ui, "windowBrightness")?, 0.);
-
-    let bounds = ui
-        .screen()
-        .layout("id:player-stage")?
-        .ok_or("missing player-stage")?
-        .bounds;
-    let x = bounds.size.width.0 * 0.2;
-    let y = bounds.size.height.0 * 0.5;
-    ui.touch(&[TouchPointer::new(
-        1,
-        vec![
-            TouchAction::Down {
-                target: "id:player-stage".into(),
-                position: Some(point(px(x), px(y))),
-            },
-            TouchAction::Move {
-                position: point(px(x), px(y - 70.)),
-            },
-            TouchAction::Up,
-        ],
-    )])?;
-    assert!(read_prop(&ui, "windowBrightness")? > 60.);
+            "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+            "durationMs": 120000, "positionMs": 0, "systemLight": light,
+            "width": 1920, "height": 1080
+        })
+    };
+    ui.native_event("id:native-player", "status", status(60))?;
+    assert_eq!(player_level(&ui, "windowBrightness")?, 0.);
+    drag_level(&mut ui, Channel::Brightness, -0.3, TouchAction::Up)?;
+    assert!(player_level(&ui, "windowBrightness")? > 60.);
 
     ui.native_event("id:native-player", "systemBrightness", json!({"level": 35}))?;
-    ui.native_event(
-        "id:native-player",
-        "status",
-        json!({
-            "id": id,
-            "phase": "ready",
-            "foreground": true,
-            "firstFrame": true,
-            "durationMs": 120000,
-            "positionMs": 0,
-            "systemLight": 35,
-            "width": 1920,
-            "height": 1080
-        }),
-    )?;
-    assert_eq!(read_prop(&ui, "windowBrightness")?, 0.);
-
-    ui.touch(&[TouchPointer::new(
-        2,
-        vec![
-            TouchAction::Down {
-                target: "id:player-stage".into(),
-                position: Some(point(px(x), px(y))),
-            },
-            TouchAction::Move {
-                position: point(px(x), px(y - 25.)),
-            },
-            TouchAction::Up,
-        ],
-    )])?;
-    let next = read_prop(&ui, "windowBrightness")?;
+    ui.native_event("id:native-player", "status", status(35))?;
+    assert_eq!(player_level(&ui, "windowBrightness")?, 0.);
+    drag_level(&mut ui, Channel::Brightness, -0.12, TouchAction::Up)?;
+    let next = player_level(&ui, "windowBrightness")?;
     assert!(
         (36.0..60.0).contains(&next),
         "expected brightness drag from updated system level 35, got {next}"
@@ -3215,66 +3165,53 @@ where
 }
 
 #[test]
-fn phone_landscape_auto_fullscreen_and_portrait_return_flow() -> Result<(), String> {
+fn phone_center_swipe_switches_fullscreen_only_on_release() -> Result<(), String> {
     let (_dir, mut ui, log) = start_rotatable_fixture::<PhoneWithOwner>(390., 844., 390)?;
     ui.wait_for("label:进入全屏")?;
     ui.send_host_event("test.active", json!(true))?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
-
+    let player = ui.screen().id("id:native-player")?;
+    let swipe = |ui: &mut Headless, moves: &[(f32, f32)], end: TouchAction| {
+        let size = ui
+            .screen()
+            .layout("id:player-stage")?
+            .ok_or("stage")?
+            .bounds
+            .size;
+        let x = size.width * 0.5;
+        let y = size.height * 0.5;
+        let mut actions = vec![TouchAction::Down {
+            target: "id:player-stage".into(),
+            position: Some(point(x, y)),
+        }];
+        actions.extend(moves.iter().map(|&(dx, dy)| TouchAction::Move {
+            position: point(x + px(dx), y + px(dy)),
+        }));
+        actions.push(end);
+        ui.touch(&[TouchPointer::new(1, actions)])
+    };
     log.lock().unwrap().clear();
-    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    swipe(&mut ui, &[(0., 80.)], TouchAction::Cancel)?;
+    swipe(&mut ui, &[(0., 80.), (0., 22.)], TouchAction::Up)?;
+    swipe(&mut ui, &[(72., 80.)], TouchAction::Up)?;
+    swipe(&mut ui, &[(0., -80.)], TouchAction::Up)?;
+    assert!(log.lock().unwrap().is_empty());
+    swipe(&mut ui, &[(0., 80.)], TouchAction::Up)?;
     ui.wait_for("id:player-exit-fullscreen")?;
-    {
-        let calls = log.lock().unwrap();
-        assert!(calls.contains(&("fullscreen".into(), json!(true))));
-        assert!(
-            !calls.contains(&("rotate".into(), json!("landscape"))),
-            "entering fullscreen from landscape must not lock landscape orientation: {calls:?}"
-        );
-    }
-
-    log.lock().unwrap().clear();
-    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    swipe(&mut ui, &[(0., 80.)], TouchAction::Up)?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_ok());
+    swipe(&mut ui, &[(0., -80.)], TouchAction::Up)?;
     ui.wait_for("label:进入全屏")?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
-    {
-        let calls = log.lock().unwrap();
-        assert!(calls.contains(&("fullscreen".into(), json!(false))));
-        assert!(calls.contains(&("rotate".into(), json!("release"))));
-        assert!(!calls.contains(&("rotate".into(), json!("return_portrait"))));
-    }
-
-    ui.set_viewport(Size::new(px(844.), px(390.)))?;
-    ui.wait_for("id:player-exit-fullscreen")?;
-
-    log.lock().unwrap().clear();
-    ui.press("id:player-exit-fullscreen")?;
-    ui.wait_for("label:进入全屏")?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
-    {
-        let calls = log.lock().unwrap();
-        let ret_idx = calls
-            .iter()
-            .position(|entry| entry == &("rotate".into(), json!("return_portrait")))
-            .ok_or_else(|| format!("missing return_portrait call: {calls:?}"))?;
-        let fs_idx = calls
-            .iter()
-            .position(|entry| entry == &("fullscreen".into(), json!(false)))
-            .ok_or_else(|| format!("missing fullscreen false call: {calls:?}"))?;
-        assert!(
-            ret_idx < fs_idx,
-            "return_portrait must precede fullscreen(false): {calls:?}"
-        );
-    }
-
-    ui.set_viewport(Size::new(px(844.), px(390.)))?;
-    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
-
-    ui.set_viewport(Size::new(px(390.), px(844.)))?;
-    assert!(ui.screen().id("label:进入全屏").is_ok());
-
-    ui.set_viewport(Size::new(px(844.), px(390.)))?;
-    ui.wait_for("id:player-exit-fullscreen")?;
+    assert_eq!(ui.screen().id("id:native-player")?, player);
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            ("fullscreen".into(), json!(true)),
+            ("rotate".into(), json!("landscape")),
+            ("rotate".into(), json!("return_portrait")),
+            ("fullscreen".into(), json!(false)),
+        ]
+    );
     Ok(())
 }
 
@@ -3319,6 +3256,14 @@ fn phone_rotation_follows_screen_across_layout_breakpoints() -> Result<(), Strin
             ("fullscreen".into(), json!(false)),
         ]
     );
+
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    assert!(ui.screen().id("id:player-exit-fullscreen").is_err());
+    ui.set_viewport(Size::new(px(390.), px(844.)))?;
+    ui.wait_for("label:进入全屏")?;
+    ui.set_viewport(Size::new(px(844.), px(390.)))?;
+    ui.wait_for("id:player-exit-fullscreen")?;
+    assert_eq!(ui.screen().id("id:native-player")?, player);
     Ok(())
 }
 

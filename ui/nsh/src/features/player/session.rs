@@ -67,13 +67,6 @@ impl Player {
                 && !listen
                 && !requested_full,
         );
-        let full = requested_full
-            || (policy.auto_fullscreen_on_portrait(aspect)
-                && !shell.in_pip.get_untracked()
-                && untracked(|| {
-                    lifecycle() != Lifecycle::Background
-                        && keyboard_height().0 <= policy.safe_area.bottom
-                }));
         let theater_only = shell.policy_untracked().is_tablet()
             && offline != Some(Kind::Audio)
             && matches!(
@@ -81,15 +74,25 @@ impl Player {
                 Some(SeasonKind::Anime | SeasonKind::Film)
             );
         let theater = theater_only || options.is_some_and(|o| o.theater);
-        let initial_presentation = if full {
-            Presentation::Fullscreen {
-                return_to_theater: theater,
-            }
-        } else if theater {
+        let base = if theater {
             Presentation::Theater
         } else {
             Presentation::Inline { focused: true }
         };
+        let initial_presentation = if requested_full {
+            base.enter_fullscreen()
+        } else if policy.auto_fullscreen_on_portrait(aspect)
+            && !shell.in_pip.get_untracked()
+            && untracked(|| {
+                lifecycle() != Lifecycle::Background
+                    && keyboard_height().0 <= policy.safe_area.bottom
+            })
+        {
+            Presentation::Fullscreen(FullscreenBack::PreviousPage)
+        } else {
+            base
+        };
+        let full = initial_presentation.is_fullscreen();
         let presentation = signal(initial_presentation);
         let surface = signal(if locked {
             PlayerSurface::LockShield
@@ -114,6 +117,7 @@ impl Player {
             ),
             session,
             has_session,
+            waveform: stored(None),
             stopped_at_end: signal(false),
             startup_cover: signal(
                 if !crate::terminal() && !listen && detail.get().is_upload() {
@@ -318,9 +322,11 @@ impl Player {
                     });
                     let client = p.shell.client.get();
                     p.resume_check.start(async move {
+                        let checking = now();
                         let (part, pos) = client
                             .resume_online(&detail, start, timer(nsh_client::watch::RESUME_TIMEOUT))
                             .await;
+                        log::info!(target: "ui_nsh::features::feed", "preload resume_ms={}", checking.elapsed().as_millis());
                         let is_resume_origin = detail.requested.start.is_none()
                             || p.playlist.queued()
                             || detail
@@ -497,6 +503,13 @@ impl Player {
             .replace(Some(Rc::new(on_complete)));
     }
 
+    #[cfg(test)]
+    pub(in crate::features) fn trigger_watch_later_complete_for_test(self, show_hint: bool) {
+        if let Some(cb) = self.watch_later_complete.get() {
+            cb(show_hint);
+        }
+    }
+
     pub(super) fn trigger_exit_detail(self) {
         if let Some(cb) = self.exit_detail.get() {
             cb();
@@ -648,6 +661,7 @@ impl Player {
             .with_untracked(|p| p.streams_for(&self.shell.codecs.get(), network));
         let choices = self.restore_choices.get();
         let resolving_clip = clip.clone();
+        let resolving = now();
         self.shell.load(
             self.request,
             Priority::Playback,
@@ -671,6 +685,7 @@ impl Player {
                     });
                 }
                 Ok(Some((playback, source))) => {
+                    log::info!(target: "ui_nsh::features::feed", "preload resolve_ms={}", resolving.elapsed().as_millis());
                     if app_core::history::resumable_position(source.position).is_none() {
                         self.resume_notice.set(None);
                     }
@@ -892,6 +907,10 @@ impl Player {
     }
 
     pub(super) fn status(self, event: &NativeEvent) {
+        if event.name.as_ref() == "audioLevel" {
+            self.receive_level(&event.data);
+            return;
+        }
         if event.name.as_ref() == "systemBrightness" {
             self.levels.follow_system_light();
             return;
@@ -1162,7 +1181,10 @@ impl Player {
             }
         });
         let policy = self.shell.policy_untracked();
-        let fullscreen = ready
+        let portrait_size = matches!(next.state, NativeState::Loading | NativeState::Buffering)
+            && !self.is_fullscreen_untracked()
+            && policy.auto_fullscreen_on_portrait(untracked(|| self.inline_aspect()));
+        let fullscreen = (ready || portrait_size)
             && !released
             && visible
             && (!policy.is_phone() || (next.width > 0 && next.height > 0))
@@ -1188,10 +1210,10 @@ impl Player {
                 {
                     self.set_full(false);
                 }
-            } else if policy.is_tablet()
-                || (portrait && untracked(|| keyboard_height().0 <= policy.safe_area.bottom))
-            {
+            } else if policy.is_tablet() {
                 self.set_full(true);
+            } else if portrait && untracked(|| keyboard_height().0 <= policy.safe_area.bottom) {
+                self.set_presentation(Presentation::Fullscreen(FullscreenBack::PreviousPage));
             }
         }
         if old_ended && !ended {
@@ -1534,17 +1556,25 @@ impl Player {
 
     #[cfg(test)]
     pub(in crate::features) fn set_active_for_test(self, mode: Mode) {
+        self.set_video_state_for_test(mode, true);
+    }
+
+    #[cfg(test)]
+    pub(in crate::features) fn set_video_state_for_test(self, mode: Mode, ready: bool) {
         self.mode.set(mode);
         self.request.cancel();
         self.resume_check.cancel();
         let clip = self.active_clip();
         let mut native = NativeStatus::initial(1, 0, true);
-        native.state = NativeState::Playing;
         native.foreground = true;
-        native.first_frame = !mode.audio_only();
-        native.duration_ms = 300_000;
-        native.width = 1920;
-        native.height = 1080;
+        if ready {
+            native.state = NativeState::Playing;
+            native.first_frame = !mode.audio_only();
+            native.audio_ready = mode.audio_only();
+            native.duration_ms = 300_000;
+            native.width = 1920;
+            native.height = 1080;
+        }
         self.session.set(SessionState::Active {
             session_id: 1,
             clip,
@@ -1555,13 +1585,24 @@ impl Player {
     }
 
     pub(in crate::features) fn set_full(self, yes: bool) {
+        let current = self.presentation.get_untracked();
+        let next = if yes {
+            current.enter_fullscreen()
+        } else {
+            current.exit_fullscreen()
+        };
+        self.set_presentation(next);
+    }
+
+    fn set_presentation(self, next: Presentation) {
+        let fullscreen = next.is_fullscreen();
         self.on_start.with(|start| start.cancel());
         self.cancel_hold();
         match self.surface.get_untracked() {
             PlayerSurface::LockShield | PlayerSurface::Drawer(_) | PlayerSurface::MoreTools => {
                 self.set_surface(PlayerSurface::None);
             }
-            PlayerSurface::Transcript { .. } if yes => {
+            PlayerSurface::Transcript { .. } if fullscreen => {
                 self.set_surface(PlayerSurface::None);
             }
             PlayerSurface::None
@@ -1574,12 +1615,6 @@ impl Player {
             | PlayerSurface::Transcript { .. } => {}
         }
         self.end_sample();
-        let current = self.presentation.get_untracked();
-        let next = if yes {
-            current.enter_fullscreen()
-        } else {
-            current.exit_fullscreen()
-        };
         self.presentation.set(next);
         if !self.audio_only()
             && (self.danmaku.get_untracked().enabled()
@@ -1589,7 +1624,7 @@ impl Player {
         }
         let policy = self.shell.policy_untracked();
         let can_rotate = self.shell.can_rotate.get_untracked();
-        if !yes {
+        if !fullscreen {
             if policy.return_portrait_on_exit_fullscreen(can_rotate) {
                 self.shell.return_portrait_orientation();
                 crate::host::post(crate::host::FULLSCREEN, Value::Bool(false));
@@ -1637,7 +1672,7 @@ impl Player {
     pub fn fills_window(self) -> bool {
         self.shell.in_pip.get()
             || match self.presentation.get() {
-                Presentation::Fullscreen { .. } | Presentation::Theater => true,
+                Presentation::Fullscreen(_) | Presentation::Theater => true,
                 Presentation::Inline { .. } => false,
             }
     }
@@ -1676,7 +1711,12 @@ impl Player {
             PlayerSurface::Menu { kind, .. } => self.menu_back(kind),
             PlayerSurface::Transcript { .. } => self.close_reader(),
             PlayerSurface::None => match self.presentation.get_untracked() {
-                Presentation::Fullscreen { .. } => self.set_full(false),
+                Presentation::Fullscreen(FullscreenBack::PreviousPage)
+                    if untracked(|| self.portrait_fullscreen()) =>
+                {
+                    return false;
+                }
+                Presentation::Fullscreen(_) => self.set_full(false),
                 Presentation::Theater if self.theater_only || crate::terminal() => return false,
                 Presentation::Theater => {
                     self.set_theater(false);
@@ -1701,18 +1741,8 @@ impl Player {
         } else {
             self.position()
         };
-        let theater = match self.presentation.get_untracked() {
-            Presentation::Theater
-            | Presentation::Fullscreen {
-                return_to_theater: true,
-            } => true,
-            Presentation::Inline { .. }
-            | Presentation::Fullscreen {
-                return_to_theater: false,
-            } => false,
-        };
         Checkpoint {
-            theater,
+            theater: self.is_theater_untracked(),
             clip: self.active_clip(),
             story: self.story.bookmark(),
             position: Duration::from_millis(position),

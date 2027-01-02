@@ -4,7 +4,7 @@ use crate::{
     tokens::{self, ControlContext},
 };
 pub use nav_shell::{
-    RailItem, RailPlacement, RailProfile, Reselect, actions, workspace, workspace_body,
+    RailBadge, RailItem, RailPlacement, RailProfile, Reselect, actions, workspace, workspace_body,
 };
 use nsh_core::{element::ImageSrc, prelude::*};
 use ui_model::design;

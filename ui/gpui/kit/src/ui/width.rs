@@ -65,6 +65,36 @@ impl WidthPane<()> {
     }
 }
 
+pub fn comment_width_section<V: WidthHost<Target = ()>>(
+    host: &mut V,
+    comments: impl IntoElement,
+    (width, fill): (f32, bool),
+    resize: Option<(WidthPane<()>, ScrollHandle)>,
+    palette: Palette,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> (Div, Option<Div>) {
+    let mut section = div()
+        .relative()
+        .w_full()
+        .child(div().w(px(width)).max_w_full().mx_auto().child(comments));
+    let hud = if let Some((pane, scroll)) = resize {
+        let dragging = host.resize_state().preview(pane).is_some();
+        section = section.child(host.width_overlay(
+            pane,
+            pane.comment_rails(width, &scroll),
+            palette,
+            window,
+            cx,
+        ));
+        host.resize_state()
+            .hud(dragging, fill, || format!("{width:.0} px"), window, cx)
+    } else {
+        None
+    };
+    (section, hud)
+}
+
 impl<T: WidthTarget> WidthPane<T> {
     pub fn fit(self, saved: ui_core::preferences::FeedWidth) -> f32 {
         if saved.is_auto() {

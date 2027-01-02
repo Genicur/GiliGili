@@ -6,7 +6,6 @@ mod feed;
 mod render;
 mod snapshot;
 pub use render::upload_title;
-pub use snapshot::{has_emote_token, topic_ranges};
 mod viewport;
 
 use std::{
@@ -1274,10 +1273,13 @@ impl DynamicsView {
                 let result = cx
                     .background_executor()
                     .spawn_read(Priority::page(silent), async move {
-                        let page = request
-                            .dynamic_feed()
-                            .dynamic_followed(cursor.as_deref(), Some(&cookie))?;
-                        let rooms = if cursor.is_none() {
+                        let api = request.dynamic_feed();
+                        if let Some(cursor) = cursor.as_deref() {
+                            let page = api.dynamic_followed(Some(cursor), Some(&cookie))?;
+                            return Ok((page, Vec::new()));
+                        }
+                        let portal = api.dynamic_portal(Some(&cookie))?;
+                        let rooms = portal.rooms.unwrap_or_else(|| {
                             app_core::live_browse::followed_rooms(|number| {
                                 request
                                     .live_directory()
@@ -1287,10 +1289,8 @@ impl DynamicsView {
                                     })
                                     .ok()
                             })
-                        } else {
-                            Vec::new()
-                        };
-                        Ok((page, rooms))
+                        });
+                        Ok((portal.authors, rooms))
                     })
                     .await;
                 let _ = view.update(cx, |view, cx| {

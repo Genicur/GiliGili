@@ -1,3 +1,4 @@
+pub mod adaptive;
 mod enhancement;
 pub mod interpolation;
 mod picture;
@@ -37,6 +38,12 @@ pub const AUDIO_DELAY_MIN_MS: i32 = -2000;
 pub const AUDIO_DELAY_MAX_MS: i32 = 2000;
 pub const AUDIO_DELAY_STEP_MS: i32 = 25;
 pub const AUDIO_DELAY_COARSE_STEP_MS: i32 = 100;
+
+pub fn smooth_audio_level(previous: f32, db: f32) -> f32 {
+    let target = ((db + 60.) / 48.).clamp(0., 1.);
+    let next = previous + (target - previous) * if target > previous { 0.72 } else { 0.32 };
+    if next < 0.005 { 0. } else { next }
+}
 
 pub fn clamp_audio_delay_ms(ms: i32) -> i32 {
     ms.clamp(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS)
@@ -128,13 +135,24 @@ impl SubtitleDelay {
 pub enum SubtitleFile {
     Local(PathBuf),
     Vtt(Arc<dyn AsRef<Path> + Send + Sync>),
+    MemoryVtt {
+        path: Arc<dyn AsRef<Path> + Send + Sync>,
+        text: Arc<str>,
+    },
 }
 
 impl SubtitleFile {
     pub fn path(&self) -> &Path {
         match self {
             Self::Local(path) => path,
-            Self::Vtt(path) => path.as_ref().as_ref(),
+            Self::Vtt(path) | Self::MemoryVtt { path, .. } => path.as_ref().as_ref(),
+        }
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::MemoryVtt { text, .. } => Some(text.as_ref()),
+            Self::Local(_) | Self::Vtt(_) => None,
         }
     }
 }
@@ -255,6 +273,7 @@ pub struct Status {
     pub seekable: bool,
     pub seek_revision: u64,
     pub confirmed_position: Option<Duration>,
+    pub demux_start: Option<f64>,
     pub danmaku_clock: crate::danmaku::Clock,
     pub display_size: Option<[u32; 2]>,
     pub info: Option<Arc<PlaybackInfo>>,
@@ -360,7 +379,16 @@ pub struct PreloadBudget {
 
 impl PreloadBudget {
     pub const MAX_VISIBLE: usize = 24;
+    pub const MAX_RANKED: usize = 8;
     const PAGE_BYTES: usize = 6 * 1024 * 1024;
+
+    pub fn ranked(rank: usize) -> Option<Self> {
+        match rank {
+            0 | 1 => Some(Self::visible(1)),
+            2..Self::MAX_RANKED => Some(Self { video_bytes: 320 * 1024, audio_bytes: 64 * 1024 }),
+            _ => None,
+        }
+    }
 
     pub fn visible(count: usize) -> Self {
         let item = Self::PAGE_BYTES / count.clamp(1, Self::MAX_VISIBLE);
@@ -620,6 +648,7 @@ pub fn parse_rate(value: &str) -> Result<u16, &'static str> {
         .ok_or("请输入 0.25 到 4 之间的倍速")
 }
 
+#[cfg(test)]
 pub fn parse_rates(value: &str) -> Result<Vec<u16>, &'static str> {
     if value.trim().is_empty() {
         return Ok(DEFAULT_RATES.to_vec());
@@ -745,6 +774,20 @@ mod buffer_tests {
     use super::{Buffer, Duration, Mode, PreloadBudget};
 
     #[test]
+    fn ranked_preload_leaves_room_for_one_pressed_card() {
+        let bytes = |item: PreloadBudget| item.video_bytes + item.audio_bytes;
+        let ranked: Vec<_> = (0..PreloadBudget::MAX_VISIBLE)
+            .filter_map(PreloadBudget::ranked)
+            .collect();
+        assert_eq!(ranked.len(), 8);
+        assert!(bytes(ranked[0]) > bytes(ranked[2]));
+        assert!(
+            ranked.into_iter().map(bytes).sum::<usize>() + bytes(PreloadBudget::visible(1))
+                <= PreloadBudget::PAGE_BYTES
+        );
+    }
+
+    #[test]
     fn visible_preload_bounds_the_page_even_on_large_screens() {
         for count in 1..=PreloadBudget::MAX_VISIBLE {
             let budget = PreloadBudget::visible(count);
@@ -866,5 +909,29 @@ mod audio_delay_tests {
         assert_eq!(format_audio_delay_ms(200), "+200 ms");
         assert_eq!(format_audio_delay_ms(3000), "+2000 ms");
         assert_eq!(format_audio_delay_ms(-3000), "-2000 ms");
+    }
+
+    #[test]
+    fn subtitle_file_exposes_path_and_in_memory_text() {
+        use std::{
+            path::{Path, PathBuf},
+            sync::Arc,
+        };
+        use super::SubtitleFile;
+
+        let local = SubtitleFile::Local(PathBuf::from("/tmp/local.srt"));
+        assert_eq!(local.path(), Path::new("/tmp/local.srt"));
+        assert_eq!(local.text(), None);
+
+        let vtt = SubtitleFile::Vtt(Arc::new(PathBuf::from("/tmp/temp.vtt")));
+        assert_eq!(vtt.path(), Path::new("/tmp/temp.vtt"));
+        assert_eq!(vtt.text(), None);
+
+        let memory = SubtitleFile::MemoryVtt {
+            path: Arc::new(PathBuf::from("/browser-vtt-1.vtt")),
+            text: Arc::from("WEBVTT\n\n00:00.000 --> 00:01.000\nhi"),
+        };
+        assert_eq!(memory.path(), Path::new("/browser-vtt-1.vtt"));
+        assert_eq!(memory.text(), Some("WEBVTT\n\n00:00.000 --> 00:01.000\nhi"));
     }
 }

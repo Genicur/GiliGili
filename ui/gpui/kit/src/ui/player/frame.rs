@@ -16,8 +16,8 @@ use ui_core::time::FrameInstant as Instant;
 
 use gpui_kit::{
     AnyWindowHandle, App, BackgroundExecutor, Context, Div, Entity, EntityId, ObjectFit, Pixels,
-    RenderImage, Size, Subscription, Task, Window, base::ElementExt, canvas, div, img, prelude::*, px,
-    size,
+    RenderImage, Size, Subscription, Task, Window, base::ElementExt, canvas, component::WindowExt, div,
+    img, prelude::*, px, size,
 };
 use media_core::playback::{DisplayTiming, PictureFit, StartupStage, StartupTrace, VideoCommand};
 use media_output::{BgraImage, Command, Frame, FrameRelease, OutputGate, Player, SharedFrame};
@@ -112,6 +112,7 @@ impl RenderedFrame {
 
 #[derive(Default)]
 pub struct VideoFrame {
+    viewport: Cell<[u32; 2]>,
     pub current: Option<RenderedFrame>,
     held: Option<(RenderedFrame, Option<[u32; 2]>)>,
     first_paint: Option<Rc<FirstPaint>>,
@@ -309,6 +310,10 @@ impl VideoFrame {
         self.received_frames
     }
 
+    pub fn viewport(&self) -> [u32; 2] {
+        self.viewport.get()
+    }
+
     pub fn visible(&self) -> bool {
         self.display
             .borrow()
@@ -490,7 +495,7 @@ impl Render for VideoFrame {
 pub struct Brightness(f32);
 
 impl Brightness {
-    pub fn adjust(&mut self, delta: f32) -> String {
+    pub(super) fn adjust(&mut self, delta: f32) -> String {
         self.0 = (self.0 - delta).clamp(0., 0.9);
         format!("亮度 {:.0}%", (1. - self.0) * 100.)
     }
@@ -517,7 +522,12 @@ pub fn render_frame(
     if matches!(output, FrameOutput::Window(_)) {
         VideoFrame::bind_display(frame, player, window, cx);
         if !window.is_fullscreen_transitioning() {
-            player.resize(width.min(available[0]), height.min(available[1]), scale);
+            let viewport = [width.min(available[0]), height.min(available[1])];
+            frame
+                .read(cx)
+                .viewport
+                .set(viewport.map(|px| (px * scale).ceil() as u32));
+            player.resize(viewport[0], viewport[1], scale);
         }
     }
     let picture = size(px(width), px(height));
@@ -553,11 +563,11 @@ impl ScreenshotCapture {
     }
 }
 
-pub fn notify_screenshot_saved(path: PathBuf, window: &mut Window, cx: &mut App) {
+fn notify_screenshot_saved(path: PathBuf, window: &mut Window, cx: &mut App) {
     export::notify_saved("截图", &path, window, cx);
 }
 
-pub fn save_screenshot(
+fn save_screenshot(
     frame: RenderedFrame,
     player: Option<&dyn Player>,
     mut prefs: ScreenshotPrefs,
@@ -576,6 +586,28 @@ pub fn save_screenshot(
         let now = chrono::Local::now().naive_local();
         executor.spawn(async move { write_screenshot(image.await?, &prefs, &capture, now) })
     }
+}
+
+pub fn spawn_screenshot_save<V: 'static>(
+    frame: RenderedFrame,
+    player: Option<&dyn Player>,
+    prefs: ScreenshotPrefs,
+    capture: ScreenshotCapture,
+    window: &Window,
+    cx: &mut Context<V>,
+) {
+    let saving = save_screenshot(frame, player, prefs, capture, cx.background_executor());
+    window
+        .spawn(cx, async move |cx| {
+            let result = saving.await;
+            let _ = cx.update(|window, cx| match result {
+                Ok(path) => notify_screenshot_saved(path, window, cx),
+                Err(error) => {
+                    window.push_notification(format!("保存截图失败。{error}"), cx);
+                }
+            });
+        })
+        .detach();
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -849,6 +881,18 @@ mod tests {
         };
         cx.update(|window, cx| {
             draw(FrameOutput::Window(window), cx);
+            let physical = [640., 360.].map(|side| (side * window.scale_factor()).ceil() as u32);
+            assert_eq!(frame.read(cx).viewport(), physical);
+            render_frame(
+                &player,
+                PictureFit::Auto,
+                None,
+                &frame,
+                [1280., 720.],
+                FrameOutput::Preserve(window),
+                cx,
+            );
+            assert_eq!(frame.read(cx).viewport(), physical);
             draw(FrameOutput::Window(window), cx);
         });
         let interval = Duration::from_secs(1) / 120;

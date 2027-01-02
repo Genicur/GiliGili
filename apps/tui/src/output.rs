@@ -909,13 +909,18 @@ impl Output {
         Ok(true)
     }
 
-    pub fn abort(&mut self) {
-        #[cfg(unix)]
+    #[cfg(unix)]
+    fn cancel_partial(&mut self) {
         if self.offset > 0
             && let Some(tty) = &mut self.device
         {
             let _ = tty.write_all(b"\x18\x1b[?2026l");
         }
+    }
+
+    pub fn abort(&mut self) {
+        #[cfg(unix)]
+        self.cancel_partial();
         let mut bytes = self.batch.0.borrow_mut();
         bytes.clear();
         if bytes.capacity() > IDLE_BUFFER_CAP {
@@ -929,11 +934,7 @@ impl Output {
 impl Drop for Output {
     fn drop(&mut self) {
         #[cfg(unix)]
-        if self.offset > 0
-            && let Some(tty) = &mut self.device
-        {
-            let _ = tty.write_all(b"\x18\x1b[?2026l");
-        }
+        self.cancel_partial();
     }
 }
 
@@ -963,7 +964,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn wake_coalesces_notifications_until_cleared() -> io::Result<()> {
-        let waiter = Waiter::new(&[signal_hook::consts::SIGUSR1, signal_hook::consts::SIGUSR2])?;
+        let waiter = Waiter::new(&[])?;
         let wake = waiter.wake();
         let pipe = waiter
             .wake
@@ -976,11 +977,15 @@ mod tests {
         let mut buf = [0u8; 8];
         let first = rustix::io::read(&pipe.read, &mut buf)?;
         assert_eq!(first, 1);
-        assert!(rustix::io::read(&pipe.read, &mut buf).is_err());
+        assert_eq!(rustix::io::read(&pipe.read, &mut buf), Err(rustix::io::Errno::AGAIN));
         waiter.clear();
         wake.notify();
-        let second = rustix::io::read(&pipe.read, &mut buf)?;
-        assert_eq!(second, 1);
+        wake.wait_for_notification(Duration::ZERO)?;
+        waiter.clear();
+        assert_eq!(
+            wake.wait_for_notification(Duration::ZERO).err().map(|e| e.kind()),
+            Some(io::ErrorKind::TimedOut)
+        );
         Ok(())
     }
 

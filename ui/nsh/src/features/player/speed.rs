@@ -2,7 +2,7 @@ use super::*;
 use media_core::playback::HoldRate;
 use nsh_client::preferences::{HOLD_RATES, format_rate, rate_number};
 use ui_model::settings::{nearest_numeric, numeric_value};
-use ui_nsh_widgets::settings::{THUMB_SIZE, numeric_readout};
+use ui_nsh_widgets::settings::{ReadoutStyle, THUMB_SIZE, numeric_readout};
 
 const PANEL_HEIGHT: f32 = 138.;
 const POPOVER_WIDTH: f32 = 296.;
@@ -187,6 +187,7 @@ impl Player {
                 numeric_readout(
                     "player-speed",
                     title,
+                    ReadoutStyle::Trailing,
                     move || format_rate(current()),
                     move || rate_number(current()),
                     enabled,

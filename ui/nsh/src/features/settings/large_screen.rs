@@ -80,6 +80,9 @@ impl Editor {
         self.copy_task.cancel();
         self.copied.set(None);
         self.message.set(String::new());
+        if cat == Category::Detail(Detail::WebDav) {
+            self.load_webdav();
+        }
         if let Some(first) = cat
             .items(self.shell.policy_untracked().experience)
             .find(|&item| self.visible(item))

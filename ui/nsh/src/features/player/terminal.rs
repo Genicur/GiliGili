@@ -1,6 +1,5 @@
 use super::*;
 use crate::features::output::Levels;
-use crate::kit::player_chrome::status_overlay;
 use ui_model::format::{format_time, seek_position};
 use ui_nsh_widgets::{icons as glyph, player::timeline as track};
 
@@ -286,7 +285,6 @@ impl Player {
     }
 
     pub(super) fn terminal_chrome(self, height: Signal<f32>) -> View {
-        let ctx = self.shell.ui_ctx;
         let hint_columns = signal(0usize);
         let floating = computed(move || {
             self.hint.with(|hint| {
@@ -374,15 +372,7 @@ impl Player {
             .child(dynamic(move || self.hold.indicator(true)))
             .child(self.buffering_message())
             .child(self.partial_ending())
-            .child(dynamic(move || {
-                let (message, cta) = self.error_snapshot()?.notice();
-                Some(status_overlay(
-                    ctx,
-                    message,
-                    Some(cta),
-                    Some(Rc::new(move || self.command("play", Value::Null))),
-                ))
-            }))
+            .child(self.error_overlay())
             .child(self.resume_button())
             .child(self.skip_button())
             .child(dynamic(move || {
@@ -1267,25 +1257,7 @@ impl Player {
     }
 }
 
-fn target() -> View {
-    view()
-        .role(AccessibilityRole::Button)
-        .flex_none()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .h(crate::terminal_cell().height)
-        .hover(|v| v.bg(tokens::HOVER))
-        .active(|v| v.bg(tokens::SELECTION))
-        .focus_visible(|v| v.bg(tokens::ACCENT_FILL))
-}
-
-fn action(caption: &'static str, press: impl Fn() + 'static) -> View {
-    target()
-        .label(caption)
-        .on_press(press)
-        .child(label(caption, 14., tokens::INK))
-}
+use crate::features::output::{terminal_action as action, terminal_target as target};
 
 fn icon_action(source: &'static str, caption: &'static str, press: impl Fn() + 'static) -> View {
     let button = target()

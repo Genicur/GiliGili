@@ -1,4 +1,11 @@
 pub mod assets;
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_os = "tvos",
+    feature = "test-roots"
+))]
+pub mod webdav;
 
 use std::{
     fs,
@@ -22,8 +29,12 @@ pub fn load<T: DeserializeOwned + Default>() -> io::Result<T> {
 }
 
 pub fn save(settings: &impl Serialize) -> io::Result<()> {
+    save_file(SETTINGS_FILE, settings)
+}
+
+fn save_file(name: &str, settings: &impl Serialize) -> io::Result<()> {
     let directory = config_dir()?;
-    let path = directory.join(SETTINGS_FILE);
+    let path = directory.join(name);
     fs::create_dir_all(&directory)?;
     let mut file = NamedTempFile::new_in(directory)?;
     {

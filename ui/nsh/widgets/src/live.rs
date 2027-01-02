@@ -168,14 +168,17 @@ pub fn anchor_bar(style: Style, h: Header, send: impl Fn(Action) + Copy + 'stati
         });
     let byline = UserCard::new(34., 14., 12.)
         .identity(
-            UserCard::avatar(h.avatar, 34.),
+            UserCard::avatar(h.avatar, 34.).test_id("live-anchor-avatar"),
             h.name,
             Some(caption(h.area)),
             None,
             (!h.status.is_empty()).then(|| UserCard::badge(h.status, ACCENT)),
         )
         .flex_1()
-        .when_some(h.space, |v, id| v.on_press(move || send(Action::Space(id))));
+        .when_some(h.space, |v, id| {
+            v.min_h(px(MIN_TOUCH_TARGET))
+                .on_press(move || send(Action::Space(id)))
+        });
     let mut identity = line().child(byline).child(follow);
     if let Some(active) = h.audio_only {
         identity = identity.child(

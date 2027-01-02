@@ -123,6 +123,7 @@ fn gallery(ids: std::ops::RangeInclusive<u64>) -> nsh_client::live::Page {
                 title: format!("直播间 {id}"),
                 streamer_id: None,
                 streamer: Some(format!("关注主播 {id}")),
+                streamer_avatar: None,
                 area: Some("游戏".into()),
                 cover: None,
                 first_frame: None,
@@ -203,29 +204,45 @@ fn LiveHarness() -> impl IntoElement {
             }
         });
         on_host_event("test.live", move |event| match event.as_str() {
-            Some("dynamic_strip") => {
+            Some("dynamic_strip" | "dynamic_strip_ended") => {
                 use nsh_client::social::{Filter, FollowedAuthor, FollowingStrip};
-                b.reset_grid();
-                b.route.set(if shell.tv {
-                    social::tv_start()
-                } else {
-                    social::start(true, Filter::All)
-                });
-                b.load.set(FeedLoad::Idle);
+                let live = event.as_str() == Some("dynamic_strip");
+                if live {
+                    b.reset_grid();
+                    b.route.set(if shell.tv {
+                        social::tv_start()
+                    } else {
+                        social::start(true, Filter::All)
+                    });
+                    b.load.set(FeedLoad::Idle);
+                    b.focus.set(Focus::Author(following::Entry::All));
+                }
+                let mut authors = vec![FollowedAuthor {
+                    id: NonZeroU64::MIN,
+                    name: "名字很长的开播作者".into(),
+                    avatar: None,
+                    has_update: true,
+                    room: if live { NonZeroU64::new(42) } else { None },
+                }];
+                if !live {
+                    authors.insert(
+                        0,
+                        FollowedAuthor {
+                            id: NonZeroU64::new(2).unwrap(),
+                            name: "另一位作者".into(),
+                            avatar: None,
+                            has_update: true,
+                            room: None,
+                        },
+                    );
+                }
                 b.following.apply(
                     b,
                     FollowingStrip {
-                        authors: vec![FollowedAuthor {
-                            id: NonZeroU64::MIN,
-                            name: "开播作者".into(),
-                            avatar: None,
-                            has_update: true,
-                            room: NonZeroU64::new(42),
-                        }],
+                        authors,
                         has_more: false,
                     },
                 );
-                b.focus.set(Focus::Author(0));
             }
             Some("warm_switch_live") => {
                 let loaded = b.rows.with(|rows| rows.live_loaded_at);
@@ -365,6 +382,7 @@ fn LiveHarness() -> impl IntoElement {
                         title: format!("直播间 {id}"),
                         streamer_id: None,
                         streamer: Some(format!("主播 {id}")),
+                        streamer_avatar: None,
                         area: None,
                         cover: None,
                         first_frame: None,
@@ -481,6 +499,18 @@ fn LiveHarness() -> impl IntoElement {
                     _ => view().into_element(),
                 })
             }))
+            .child(dynamic(move || match b.route.get() {
+                Browse::Social(nsh_client::social::Query {
+                    stream: nsh_client::social::Stream::Following(uid),
+                    video_only,
+                    ..
+                }) => Some(
+                    view()
+                        .absolute()
+                        .child(text(format!("author-{uid}-video-{video_only}"))),
+                ),
+                _ => None,
+            }))
             .child(dynamic(move || match b.detail.route.get() {
                 detail::DetailRoute::Open {
                     target: Target::Live(room),
@@ -548,29 +578,98 @@ fn start_observed(
 }
 
 #[test]
-fn dynamic_strip_opens_live_rooms_on_phone_tablet_and_tv() -> Result<(), String> {
-    for (tv, width, height, sw) in [
-        (false, 390., 844., 390),
-        (false, 1180., 820., 820),
-        (true, 960., 540., 540),
-    ] {
+fn dynamic_strip_keeps_one_compact_live_target_on_phone() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(false, 320., 568., 320)?;
+    ui.send_host_event("test.live", json!("dynamic_strip"))?;
+    ui.wait_for("id:following-1")?;
+    let bounds = ui
+        .screen()
+        .layout("id:following-1")?
+        .ok_or("missing author")?
+        .bounds;
+    assert_eq!(bounds.size.width, px(62.));
+    assert_eq!(
+        ui.screen().press_target("text:直播中")?,
+        ui.screen().press_target("id:following-1")?
+    );
+    ui.press("text:名字很长的开播作者")?;
+    ui.wait_for("text:live-room-42")?;
+    ui.send_host_event("giligili.key", json!("back"))?;
+    ui.send_host_event("test.live", json!("dynamic_strip_ended"))?;
+    ui.wait_for("id:following-2")?;
+    ui.press("id:following-2")?;
+    ui.wait_for("text:author-1-video-false")?;
+    Ok(())
+}
+
+#[test]
+fn dynamic_strip_separates_posts_and_rooms_on_tablet_and_tv() -> Result<(), String> {
+    for (tv, width, height, sw) in [(false, 1180., 820., 820), (true, 960., 540., 540)] {
         let (_private, mut ui) = start_harness(tv, width, height, sw)?;
         ui.send_host_event("test.live", json!("dynamic_strip"))?;
         ui.wait_for("id:following-1")?;
         assert!(ui.shows("直播中"));
+        let live = "id:following-live-1";
+        let badge = ui
+            .screen()
+            .layout(live)?
+            .ok_or("missing live action")?
+            .bounds;
         if tv {
             ui.send_host_event("giligili.key", json!("right"))?;
+            ui.send_host_event("giligili.key", json!("right"))?;
+            assert!(ui.screen().accessibility_state(live)?.selected);
             ui.send_host_event("giligili.key", json!("ok"))?;
         } else {
-            ui.press("id:following-1")?;
+            assert!(badge.size.width >= px(tokens::MIN_TOUCH_TARGET));
+            assert!(badge.size.height >= px(tokens::MIN_TOUCH_TARGET));
+            let name = ui
+                .screen()
+                .layout("text:名字很长的开播作者")?
+                .ok_or("missing name")?
+                .bounds;
+            assert!(
+                name.origin.y >= badge.origin.y + badge.size.height
+                    || name.origin.x + name.size.width <= badge.origin.x
+            );
+            ui.press("text:直播中")?;
         }
         ui.wait_for("text:live-room-42")?;
         ui.send_host_event("giligili.key", json!("back"))?;
         ui.wait_for("id:following-1")?;
         if tv {
+            assert!(ui.screen().accessibility_state(live)?.selected);
+            ui.send_host_event("giligili.key", json!("left"))?;
             assert!(ui.screen().accessibility_state("id:following-1")?.selected);
+            ui.send_host_event("giligili.key", json!("ok"))?;
+        } else {
+            ui.press("text:名字很长的开播作者")?;
         }
+        ui.wait_for(&format!("text:author-1-video-{tv}"))?;
+        assert!(!ui.shows("live-room-42"));
     }
+    Ok(())
+}
+
+#[test]
+fn dynamic_strip_keeps_tv_focus_on_the_author_when_the_room_disappears() -> Result<(), String> {
+    let (_private, mut ui) = start_harness(true, 960., 540., 540)?;
+    ui.send_host_event("test.live", json!("dynamic_strip"))?;
+    ui.wait_for("id:following-live-1")?;
+    for _ in 0..2 {
+        ui.send_host_event("giligili.key", json!("right"))?;
+    }
+    assert!(
+        ui.screen()
+            .accessibility_state("id:following-live-1")?
+            .selected
+    );
+    ui.send_host_event("test.live", json!("dynamic_strip_ended"))?;
+    ui.wait_for("id:following-2")?;
+    assert!(!ui.shows("直播中"));
+    assert!(ui.screen().accessibility_state("id:following-2")?.selected);
+    ui.send_host_event("giligili.key", json!("ok"))?;
+    ui.wait_for("text:author-1-video-true")?;
     Ok(())
 }
 
@@ -688,6 +787,9 @@ fn phone_live_grid_covers_pagination_rotation_room_return_errors_and_cancellatio
     );
     ui.wait_for("id:video-card >> nth=0")?;
     assert!(ui.shows("关注直播间 101") && ui.shows("关注主播 1"));
+    let title = ui.screen().span_style("text:关注直播间 101")?;
+    assert_eq!(title.font_size, px(13.));
+    assert_eq!(title.font_weight, 500);
 
     ui.send_host_event("test.live", json!("append_page_2"))?;
     ui.scroll("id:videos", px(1600.))?;
@@ -1136,6 +1238,7 @@ fn phone_home_keeps_recommendation_actions_through_the_drag() -> Result<(), Stri
     let bounds =
         |ui: &Headless| buttons.map(|id| ui.screen().layout(id).unwrap().expect(id).bounds);
     let preview = bounds(&ui);
+    assert_eq!(preview[1].size, Size::new(px(44.), px(44.)));
     ui.drop_held()?;
     assert!(ui.screen().accessibility_state("id:home-tab-0")?.selected);
     assert_eq!(preview, bounds(&ui));
@@ -1410,6 +1513,11 @@ fn phone_home_tab_tap_moves_indicator_in_sync_with_page() -> Result<(), String> 
     ui.wait_for("text:关注直播间 101")?;
     ui.press("id:home-tab-1")?;
     ui.wait_for("id:popular-entry-0")?;
+    let entry = ui
+        .screen()
+        .layout("id:popular-entry-0")?
+        .ok_or("missing popular entry")?;
+    assert_eq!(entry.bounds.origin.x, px(6.));
     let active = ui.screen().id("id:home-page")?;
     let tab_live = ui.screen().id("id:home-tab-live")?;
     let nodes = ui.screen().layout_nodes();

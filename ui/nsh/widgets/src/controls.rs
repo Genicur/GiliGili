@@ -15,13 +15,13 @@ mod filter_strip;
 mod segmented;
 pub use button::{
     ButtonVariant, CheckStyle, HintTooltip, action_pill, button, check_button, icon_button,
-    icon_button_base, icon_hint, pill_button, provide_terminal_tooltip, render_icon_button,
-    sized_icon_button, terminal_tooltip,
+    icon_hint, pill_button, provide_terminal_tooltip, render_icon_button, sized_icon_button,
+    terminal_tooltip,
 };
 pub(crate) use button::{phone_hit_slop, render_icon_button_outer};
 pub use filter_strip::{FilterItem, FilterStrip};
 pub(crate) use segmented::hold_feedback;
-pub use segmented::{SegmentedControl, SegmentedItem, segment_thumb_layer};
+pub use segmented::{SegmentedControl, SegmentedItem};
 
 pub(crate) trait ControlState {
     fn style(&self) -> tokens::ControlStyle;
@@ -134,31 +134,6 @@ pub fn cover_scrim(height: f32) -> View {
         .gradient_from(rgb(tokens::player::SCRIM).opacity(tokens::player::COVER_SCRIM_ALPHA))
         .gradient_to(tokens::transparent())
         .pointer_events(PointerEvents::None)
-}
-
-/// Consistent section header label for Settings, Sheets, and Detail panels.
-pub fn section_header(
-    title: impl IntoReactive<SharedString>,
-    ctx: Memo<impl ControlContext>,
-) -> View {
-    section_header_inner(
-        title.into_reactive(),
-        (move || px(ctx.get().controls().typography.meta)).into_reactive(),
-    )
-}
-
-fn section_header_inner(title: Reactive<SharedString>, size: Reactive<Length>) -> View {
-    view()
-        .px(px(tokens::space::LG))
-        .pt(px(tokens::space::LG))
-        .pb(px(tokens::space::SM))
-        .child(
-            text(title)
-                .text_size(size)
-                .text_color(tokens::MUTED)
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(1),
-        )
 }
 
 pub fn with_card_menu(card: View, open: impl Fn() + Copy + 'static) -> View {

@@ -1,5 +1,14 @@
 use super::*;
 use crate::kit::media::{RowState, TileState, VideoCover, VideoTile};
+
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    Grid,
+    Directory(Position),
+    Standalone,
+    SectionRow { start: usize, count: usize },
+}
+
 impl Browser {
     pub(super) fn card(self, at: Position, directory: bool) -> View {
         let index = move || {
@@ -14,8 +23,11 @@ impl Browser {
             return self
                 .video_card(
                     move || self.geometry.get().card_index(at.index()),
-                    Some(at),
-                    directory,
+                    if directory {
+                        Slot::Directory(at)
+                    } else {
+                        Slot::Grid
+                    },
                     false,
                 )
                 .when(crate::terminal(), |tile| {
@@ -39,15 +51,10 @@ impl Browser {
             .child(when(
                 move || index().is_some(),
                 move || {
-                    self.video_card(
-                        move || index().unwrap_or(usize::MAX),
-                        Some(at),
-                        directory,
-                        false,
-                    )
-                    .when(crate::terminal(), |tile| {
-                        self.bind_jump(tile, move || index().unwrap_or(usize::MAX))
-                    })
+                    self.video_card(move || index().unwrap_or(usize::MAX), Slot::Grid, false)
+                        .when(crate::terminal(), |tile| {
+                            self.bind_jump(tile, move || index().unwrap_or(usize::MAX))
+                        })
                 },
             ))
     }
@@ -55,8 +62,7 @@ impl Browser {
     pub(super) fn video_card(
         self,
         index: impl Fn() -> usize + Copy + 'static,
-        position: Option<Position>,
-        directory: bool,
+        slot: Slot,
         preview: bool,
     ) -> View {
         let ctx = self.shell.ui_ctx;
@@ -71,9 +77,7 @@ impl Browser {
             let index = index();
             self.rows.with(|r| r.items.get(index).cloned())
         };
-        if let Some(at) = position
-            && directory
-        {
+        if let Slot::Directory(at) = slot {
             if self.shell.policy_untracked().is_tablet()
                 && self.route.with_untracked(filters::users)
             {
@@ -214,7 +218,12 @@ impl Browser {
                         .all(|c| metrics.get().fits_title(&c.display_title()))
                 });
             }
-            let row = layout.row(index());
+            let row = match slot {
+                Slot::SectionRow { start, count } if layout.metrics.two_column_phone => {
+                    start..start + count
+                }
+                _ => layout.row(index()),
+            };
             self.rows.with(|rows| {
                 if row.end > rows.items.len() {
                     self.count.get();
@@ -363,33 +372,61 @@ impl Browser {
                         self.open(Target::Creator(uid.into()));
                     }
                 };
+                let bind = move |view| {
+                    self.bind_preload(view, move || {
+                        if preview
+                            || self.history.editing.get_untracked()
+                            || self.favorites.selecting.get_untracked()
+                            || self.watch_later_batch.selecting.get_untracked()
+                            || self.cloud_history.selecting.get_untracked()
+                        {
+                            return None;
+                        }
+                        match &read()?.target {
+                            Target::Online(link) => Some(link.clone()),
+                            _ => None,
+                        }
+                    })
+                };
+                let open_card = move |anchor| {
+                    self.shell.note_touch_input();
+                    self.show(index());
+                    if !preview
+                        && !terminal
+                        && ctx.get_untracked().is_phone()
+                        && let Some(card) = read()
+                        && let Target::Online(link) = &card.target
+                    {
+                        self.detail
+                            .open_from_card(ctx.get_untracked(), anchor, link);
+                    }
+                };
                 when(list_mode, move || {
                     when(is_follow_card, move || {
                         self.anime.row_card(self, index, read, focused)
                     })
                     .otherwise(move || {
-                        crate::kit::media::VideoRow {
-                            cover,
-                            width: computed(move || {
-                                if ctx.get().content_width() < 510. {
-                                    112.
-                                } else {
-                                    164.
-                                }
-                            }),
-                        }
-                        .render_with_creator(
-                            move || RowState {
-                                focused: focused(),
-                                creator: can_open_creator(),
-                                history_actions: history_actions(),
-                            },
-                            move || {
-                                self.shell.note_touch_input();
-                                self.show(index())
-                            },
-                            open_options,
-                            open_creator,
+                        bind(
+                            crate::kit::media::VideoRow {
+                                cover,
+                                width: computed(move || {
+                                    if ctx.get().content_width() < 510. {
+                                        112.
+                                    } else {
+                                        164.
+                                    }
+                                }),
+                            }
+                            .render_with_creator(
+                                move || RowState {
+                                    focused: focused(),
+                                    creator: can_open_creator(),
+                                    history_actions: history_actions(),
+                                },
+                                open_card,
+                                open_options,
+                                open_creator,
+                            ),
                         )
                         .test_id("video-card")
                     })
@@ -417,15 +454,13 @@ impl Browser {
                             creator: can_open_creator(),
                             single_line: single.get(),
                         },
-                        move || {
-                            self.shell.note_touch_input();
-                            self.show(index())
-                        },
+                        open_card,
                         open_options,
                         open_creator,
                         reveal_slot,
                         hold.as_ref()
                             .map(|h| h as &dyn crate::kit::media::CardPreview),
+                        bind,
                     )
                 })
             }),
@@ -449,7 +484,12 @@ impl Browser {
                 };
                 let index = index();
                 self.later
-                    .button(self, (!preview).then_some(index), &link.id)
+                    .button(
+                        self,
+                        (!preview).then_some(index),
+                        &link.id,
+                        metrics.get().two_column_phone,
+                    )
                     .map(|button| {
                         button
                             .test_id(&format!("watch-later-toggle-{index}"))
@@ -463,7 +503,7 @@ impl Browser {
         } else {
             card
         };
-        if position.is_none() {
+        if !matches!(slot, Slot::Grid) {
             return card;
         }
         fn cover_close(
@@ -521,12 +561,8 @@ impl Browser {
                         && read().is_some_and(|c| matches!(c.target, Target::Online(_)))
                 },
                 move || {
-                    let pending = move || {
-                        read().is_some_and(|c| {
-                            let key = c.target.key();
-                            self.watch_later_removing.with(|keys| keys.contains(&key))
-                        })
-                    };
+                    let pending =
+                        move || read().is_some_and(|c| self.is_watch_later_removing(&c.target));
                     cover_close(
                         terminal,
                         "移出稍后再看",
@@ -603,16 +639,31 @@ mod tests {
         crate::with_shell(|shell| {
             let b = browser(shell);
             b.route.set(Browse::Home(Home::Recommended));
+            on_host_event("test.videoGrid", move |page| {
+                b.route.set(match page.as_str() {
+                    Some("weekly") => Browse::Home(Home::Weekly),
+                    Some("search") => Browse::Search(Default::default()),
+                    Some("watch-later") => library::section(1),
+                    Some("favorites") => library::section(2),
+                    Some("history") => library::section(3),
+                    Some("uploads") => Browse::Creator(nsh_client::creator::Query::mine(
+                        std::num::NonZeroU64::MIN,
+                        nsh_client::creator::Shelf::Uploads,
+                    )),
+                    _ => Browse::Home(Home::Recommended),
+                });
+            });
             let items = (1..=5)
                 .map(|id| {
                     let mut card = super::super::tests::sample_page(id).items.remove(0);
-                    card.title = if id == 5 {
-                        "一个需要折行显示的长标题".repeat(4)
-                    } else {
-                        format!("短标题{id}")
+                    card.title = match id {
+                        4 => "《LIKE\u{a0}WOW》".into(),
+                        5 => "一个需要折行显示的长标题".repeat(4),
+                        _ => format!("短标题{id}"),
                     };
                     card.owner = format!("作者{id}");
                     card.views = Some(id * 100);
+                    card.danmaku = Some(id * 10);
                     card.owner_id = (id != 2)
                         .then(|| std::num::NonZeroU64::new(id * 100))
                         .flatten();
@@ -635,7 +686,7 @@ mod tests {
         let root = windowed_root::<PhoneCards>()
             .app_id("io.github.giligili.phonecards")
             .capabilities_json(
-                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs"]}"#,
+                r#"{"host":["giligili.environment","giligili.getEnvironment","giligili.codecs","test.videoGrid"]}"#,
             );
         let mut cfg = EngineConfig::new(root);
         cfg.environment.os = Os::Android;
@@ -667,27 +718,38 @@ mod tests {
         let first = bounds(&ui, "id:video-card >> nth=0")?;
         let left = bounds(&ui, "id:video-card >> nth=1")?;
         let right = bounds(&ui, "id:video-card >> nth=2")?;
-        let mixed = bounds(&ui, "id:video-card >> nth=3")?;
+        let mixed = bounds(&ui, "id:video-card >> nth=4")?;
         let title = ui.screen().span_style("text:短标题2")?;
         let owner = ui.screen().span_style("text:作者2")?;
         let views = ui.screen().span_style("text:200")?;
-        assert_eq!(title.font_size, px(13.5));
+        assert!(ui.shows("《LIKE WOW》"));
+        assert_eq!(title.font_size, px(13.));
+        assert_eq!(title.font_weight, 500);
+        assert_eq!(title.line_height, px(18.));
+        assert_eq!(owner.font_size, px(11.5));
+        assert_eq!(owner.font_weight, 400);
+        assert_eq!(views.font_size, px(10.));
         assert_eq!(ui.screen().span_style("text:短标题1")?.font_size, px(16.));
         assert_eq!(
             owner.color,
             Rgba::from(title.color)
-                .blend(Rgba::from(views.color).opacity(0.4))
+                .blend(Rgba::from(views.color).opacity(0.6))
                 .into()
         );
         assert_eq!(first.origin.x, left.origin.x);
         assert!(first.size.width.0 >= left.size.width.0 * 2.);
         assert_eq!(left.origin.y, right.origin.y);
-        assert!(right.origin.x > left.origin.x);
+        let left_title = bounds(&ui, "text:短标题2")?;
+        let right_title = bounds(&ui, "text:短标题3")?;
+        assert_eq!(left_title.origin.x, px(6.));
+        assert_eq!(right_title.origin.x - left_title.origin.x, px(192.));
         assert!(mixed.size.height.0 > left.size.height.0 + 12.);
-        assert_eq!(
-            bounds(&ui, "text:作者4")?.origin.y,
-            bounds(&ui, "text:作者5")?.origin.y
-        );
+        for (left, right) in [("作者4", "作者5"), ("400", "500"), ("40", "50")] {
+            assert_eq!(
+                bounds(&ui, &format!("text:{left}"))?.origin.y,
+                bounds(&ui, &format!("text:{right}"))?.origin.y
+            );
+        }
         assert!(
             ui.screen()
                 .id("id:video-card >> nth=0 >> id:card-owner")
@@ -698,6 +760,27 @@ mod tests {
                 .id("id:video-card >> nth=1 >> id:card-owner")
                 .is_err()
         );
+        for page in [
+            "weekly",
+            "search",
+            "watch-later",
+            "favorites",
+            "history",
+            "uploads",
+        ] {
+            ui.send_host_event("test.videoGrid", json!(page))?;
+            ui.wait_for("text:短标题1")?;
+            let first = bounds(&ui, "text:短标题1")?;
+            let second = bounds(&ui, "text:短标题2")?;
+            assert_eq!(first.origin.x, left_title.origin.x, "{page}");
+            assert_eq!(second.origin.x, right_title.origin.x, "{page}");
+            assert_eq!(
+                ui.screen().span_style("text:短标题1")?.font_size,
+                title.font_size
+            );
+            assert!(ui.shows("《LIKE WOW》"));
+        }
+        ui.send_host_event("test.videoGrid", json!("recommended"))?;
         ui.set_viewport(Size {
             width: px(844.),
             height: px(390.),

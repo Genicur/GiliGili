@@ -37,6 +37,7 @@ mod travel;
 use navigation::Chrome;
 pub(super) use navigation::PageRail;
 mod playlist;
+pub(super) mod preload;
 mod preview;
 mod relations;
 #[cfg(feature = "screenshots")]
@@ -143,7 +144,7 @@ enum Focus {
     Directory(usize),
     NewFolder,
     Section(usize),
-    Author(usize),
+    Author(following::Entry),
     Topics,
     Related(bool),
     Anime(anime::Entry),
@@ -599,8 +600,7 @@ pub(in crate::features) struct Browser {
     route: Signal<Browse>,
     rows: Stored<Rows>,
     tabs: Stored<Tabs>,
-    prepared_uploads: Stored<Vec<catalog::PreparedUpload>>,
-    prepare_uploads: Task,
+    preload: preload::Preload,
     prepared_home: Stored<Option<Recent<(FeedPrefs, snapshots::Opening)>>>,
     home_tabs: ScrollableTabs,
     sections: channels::Sections,
@@ -625,7 +625,7 @@ pub(in crate::features) struct Browser {
     restore: Task,
     history: history::Manager,
     history_sections: Memo<Option<Rc<history::Sections>>>,
-    watch_later_removing: Signal<HashSet<String>>,
+    watch_later_removing: Signal<HashSet<(u64, String)>>,
     watch_later_pref: Task,
     watch_later_batch: library::WatchLaterBatch,
     cloud_history: library::CloudHistory,
@@ -666,9 +666,25 @@ pub(in crate::features) struct Browser {
     gallery: gallery::Gallery,
     sheet: Signal<Option<Sheet>>,
     notices: notifications::Badges,
+    updates: social::Updates,
     banner: Signal<Option<String>>,
     banner_timeout: Task,
     anchor: Stored<usize>,
+}
+
+#[cfg(test)]
+pub(in crate::features) fn test_watch_later_browser(shell: Shell, items: Vec<Card>) -> Browser {
+    let b = browser(shell);
+    b.route.set(library::section(1));
+    b.test_set_watch_later_cards(items);
+    b
+}
+
+#[cfg(test)]
+impl Browser {
+    pub(in crate::features) fn test_set_watch_later_cards(self, items: Vec<Card>) {
+        self.display(catalog::Page { items, next: None }.into(), Load::Open);
+    }
 }
 
 fn browser(shell: Shell) -> Browser {
@@ -743,9 +759,6 @@ fn browser(shell: Shell) -> Browser {
             previous,
         );
         previous_grid.replace(Some((kind, density, geometry.columns as u16)));
-        if ctx.is_phone() && route.get() == Browse::Home(Home::Recommended) {
-            geometry.feature_first(ctx, count.get());
-        }
         let history_rows = route.with(discovery::is_history)
             || (route.with(|r| library::uses_rows(ctx, r)) && history.list_mode.get());
         let follow_rows = !ctx.is_tv()
@@ -840,6 +853,11 @@ fn browser(shell: Shell) -> Browser {
                 geometry.columns.min(3)
             };
             geometry.estimated = social::directory_height(ctx);
+        } else if ctx.is_phone() {
+            route.with(|r| phone::video_grid(&mut geometry, r));
+            if route.get() == Browse::Home(Home::Recommended) {
+                geometry.feature_first(ctx, count.get());
+            }
         }
         geometry
     });
@@ -850,8 +868,7 @@ fn browser(shell: Shell) -> Browser {
         shell,
         route,
         rows,
-        prepared_uploads: stored(Vec::new()),
-        prepare_uploads: Task::new(),
+        preload: preload::Preload::new(),
         prepared_home: stored(None),
         tabs: stored(Tabs {
             active: Tab::Feed(home),
@@ -935,6 +952,7 @@ fn browser(shell: Shell) -> Browser {
         gallery: gallery::Gallery::new(shell),
         sheet: signal(None),
         notices: notifications::Badges::new(shell),
+        updates: social::Updates::new(shell, chrome),
         banner: signal(None),
         banner_timeout: Task::new(),
         anchor: stored(0),
@@ -964,52 +982,7 @@ pub(crate) fn page(shell: Shell) -> View {
     b.bind_web_routing(initial_raw_route);
     b.mine_state.observe_account(shell);
     if matches!(try_os(), Some(Os::Android | Os::Ios)) {
-        let initial = stored(true);
-        let covered = computed(move || b.detail.is_open() || b.covered() || shell.web.visible());
-        let preload_network = computed(move || {
-            let active = lifecycle() == Lifecycle::Active
-                && shell.preferences.with(|p| p.remember())
-                && b.route.with(|r| {
-                    matches!(
-                        r,
-                        Browse::Home(_)
-                            | Browse::Search(_)
-                            | Browse::Channel(_)
-                            | Browse::Creator(_)
-                            | Browse::History(_)
-                            | Browse::Library(..)
-                    )
-                });
-            crate::preload_network(network()).filter(|_| active)
-        });
-        effect(move || {
-            shell.identity_epoch.get();
-            b.prepare_uploads.cancel();
-            let Some(net) = preload_network.get() else {
-                initial.replace(true);
-                b.clear_uploads();
-                return;
-            };
-            b.preload_media(json!({"clear": !net.allows_media_preload()}));
-            if covered.get() {
-                return;
-            }
-            b.revision.get();
-            let Some((first, last)) = b.visible.get() else {
-                initial.replace(true);
-                b.prepared_uploads.with(Vec::clear);
-                return;
-            };
-            let focus = if shell.tv {
-                let Focus::Card(index) = b.focus.get() else {
-                    return;
-                };
-                Some(index)
-            } else {
-                None
-            };
-            b.schedule_uploads(first, last, focus, net, initial.replace(false));
-        });
+        b.observe_preload();
     }
     if !shell.tv {
         b.follows.observe(b);
@@ -1165,7 +1138,6 @@ pub(crate) fn page(shell: Shell) -> View {
     effect(move || {
         if shell.identity_epoch.get() > 0 {
             untracked(|| {
-                b.clear_uploads();
                 b.detail.close_audio();
                 b.departed.replace(None);
                 b.sections.clear();
@@ -1301,10 +1273,14 @@ pub(crate) fn page(shell: Shell) -> View {
                     detail::DetailRoute::Open {
                         target: Target::Live(room),
                         ..
+                    }
+                    | detail::DetailRoute::Restoring {
+                        target: Target::Live(room),
+                        ..
                     } => live::page(
                         shell,
-                        move || b.detail.pop(),
-                        |leave| b.detail.on_leave(move || leave()),
+                        b.detail,
+                        move |route, path| b.open_grid(route, Some(path)),
                         room,
                         b.adjacent(room, false).is_some(),
                         b.adjacent(room, true).is_some(),
@@ -1403,6 +1379,7 @@ pub(crate) fn page(shell: Shell) -> View {
                 .style_when(
                     move || {
                         opaque_covered()
+                            && !b.detail.opening_card()
                             && (!matches!(b.sheet.get(), Some(Sheet::Index(_)))
                                 || index_opaque.get())
                     },
@@ -1912,121 +1889,6 @@ impl Browser {
                 .cover_size();
             catalog::cover_url(card.cover.as_deref(), width, portrait)
         })
-    }
-
-    pub(super) fn take_upload(self, target: &Target) -> Option<catalog::PreparedUpload> {
-        let Target::Online(link) = target else {
-            return None;
-        };
-        self.prepared_uploads.with(|items| {
-            let index = items.iter().position(|item| item.matches(link))?;
-            Some(items.swap_remove(index))
-        })
-    }
-
-    fn clear_uploads(self) {
-        self.prepared_uploads.with(Vec::clear);
-        self.preload_media(json!({"clear": true}));
-    }
-
-    fn preload_media(self, value: Value) {
-        if try_os() == Some(Os::Android) {
-            crate::host::post(crate::host::PRELOAD_MEDIA, value);
-        }
-    }
-
-    fn schedule_uploads(
-        self,
-        first: usize,
-        last: usize,
-        focus: Option<usize>,
-        net: nsh_client::NetworkState,
-        initial: bool,
-    ) {
-        use futures_util::{StreamExt, stream};
-        self.prepare_uploads.start(async move {
-            let unmetered = net.allows_media_preload();
-            if !initial || !unmetered {
-                timer(std::time::Duration::from_millis(150)).await;
-            }
-            let links = self
-                .rows
-                .with(|rows| visible_uploads(&rows.items, first, last, focus, unmetered));
-            self.prepared_uploads.with(|items| {
-                items.retain(|item| links.iter().any(|link| item.matches(link)));
-            });
-            if links.is_empty() {
-                return;
-            }
-            let budget = media_core::playback::PreloadBudget::visible(links.len());
-            let passes = if unmetered { 2 } else { 1 };
-            for pass in 0..passes {
-                let mut work = stream::iter(links.iter().cloned())
-                    .map(|link| {
-                        let media = if unmetered && try_os() == Some(Os::Android) {
-                            self.shell.preferences.with_untracked(|p| {
-                                p.preload_options(&self.shell.codecs.get(), net)
-                            })
-                        } else {
-                            None
-                        };
-                        self.prepare_upload(link, unmetered, media)
-                    })
-                    .buffer_unordered(if unmetered { 3 } else { 2 });
-                while let Some(result) = work.next().await {
-                    match result {
-                        Ok(Some(plan)) => self.preload_media(json!({
-                            "media": plan, "budget": budget, "userAgent": self.shell.client.get().user_agent(),
-                        })),
-                        Err(RequestError::Cooldown { .. } | RequestError::RiskControl) => return,
-                        _ => {}
-                    }
-                }
-                let ttl = self.prepared_uploads.with(|items| {
-                    let remaining = items.iter().map(catalog::PreparedUpload::remaining);
-                    if pass + 1 == passes {
-                        remaining.max()
-                    } else {
-                        remaining.min()
-                    }
-                });
-                let Some(ttl) = ttl else { return };
-                timer(ttl).await;
-                self.prepared_uploads.with(Vec::clear);
-            }
-        });
-    }
-
-    async fn prepare_upload(
-        self,
-        link: app_core::links::VideoLink,
-        unmetered: bool,
-        media: Option<nsh_client::playback::StreamOptions>,
-    ) -> Result<Option<nsh_client::playback::Preload>, RequestError> {
-        let client = self.shell.client.get();
-        let cached = self
-            .prepared_uploads
-            .with(|items| items.iter().find(|item| item.matches(&link)).cloned());
-        let item = if let Some(item) = cached {
-            item
-        } else {
-            let Some(item) = client
-                .read(Priority::Background, move |app| {
-                    catalog::PreparedUpload::fetch(app, &link)
-                })
-                .await?
-            else {
-                return Ok(None);
-            };
-            self.prepared_uploads.with(|items| items.push(item.clone()));
-            item
-        };
-        if !unmetered || (media.is_none() && item.streams_ready()) {
-            return Ok(None);
-        }
-        client
-            .read(Priority::Background, move |app| item.prepare(app, media))
-            .await
     }
 
     fn prefetch_grid_range(self, start: usize, end: usize) {
@@ -2560,6 +2422,12 @@ impl Browser {
         {
             return;
         }
+        if !append
+            && self.shell.family == UiFamily::Phone
+            && let Some(head) = loaded.timeline_head.take()
+        {
+            self.updates.displayed(self.shell, head);
+        }
         self.history.identity.replace(loaded.identity);
         if !append && !self.shell.tv {
             self.cloud_history.remember_categories(self, &loaded);
@@ -3006,7 +2874,15 @@ impl Browser {
                 _ => {}
             });
         }
-        if let Some(saved) = saved {
+        if self.shell.family == UiFamily::Phone
+            && social::all_timeline(&route)
+            && self.updates.count.get_untracked() > 0
+        {
+            if let Some(saved) = saved {
+                self.recall(saved);
+            }
+            self.refresh_timeline();
+        } else if let Some(saved) = saved {
             let revalidate_live = self.shell.family == UiFamily::LargeScreen
                 && matches!(route, Browse::Live(..))
                 && saved.rows.live_loaded_at.is_none_or(|loaded| {
@@ -3685,12 +3561,11 @@ impl Browser {
         };
         let timeline = self.shell.family == UiFamily::Phone && social::timeline(&route);
         let timeline_tab = social::phone_index(&route).filter(|_| timeline);
-        let authors =
-            if social::timeline(&route) && !self.load.with_untracked(FeedLoad::needs_sign_in) {
-                self.following.last(ctx.experience)
-            } else {
-                None
-            };
+        let authors = social::timeline(&route)
+            && !self.load.with_untracked(FeedLoad::needs_sign_in)
+            && self
+                .following
+                .visible(self.shell.family == UiFamily::LargeScreen);
         let guest = (timeline || (crate::terminal() && social::timeline(&route)))
             && self.load.with_untracked(FeedLoad::needs_sign_in);
         let phone_rank = self.shell.family == UiFamily::Phone && route.tab() == Some(Home::Ranking);
@@ -3828,8 +3703,8 @@ impl Browser {
                 if let Some((_, last)) = section {
                     chrome.extend((0..=last).map(Focus::Section));
                 }
-                if let Some(last) = authors {
-                    chrome.extend((0..=last).map(Focus::Author));
+                if authors {
+                    chrome.extend(self.following.entries(self).into_iter().map(Focus::Author));
                 }
                 if guest && !self.shell.tv {
                     chrome.push(Focus::Topics);
@@ -3975,13 +3850,16 @@ impl Browser {
             (Focus::Topics, "left" | "down") => restore(),
             (Focus::Topics, "up") => Focus::Filter(filter.map_or(0, |(i, _)| i)),
             (Focus::Card(_), "right") if guest && !self.shell.tv => Focus::Topics,
-            (Focus::Author(i), "ok") => return self.following.open(self, i),
-            (Focus::Author(i), "left") => Focus::Author(i.saturating_sub(1)),
-            (Focus::Author(i), "right") => Focus::Author((i + 1).min(authors.unwrap_or_default())),
+            (Focus::Author(entry), "ok") => return self.following.open(self, entry),
+            (Focus::Author(entry), "left" | "right") => {
+                self.following.step(self, entry, key == "right")
+            }
             (Focus::Author(_), "up") => filter.map_or(Focus::Tool(top), |(i, _)| Focus::Filter(i)),
             (Focus::Author(_), "down") => restore(),
-            (Focus::Card(0), "up") if authors.is_some() => Focus::Author(0),
-            (Focus::Tool(_) | Focus::Filter(_), "down") if authors.is_some() => Focus::Author(0),
+            (Focus::Card(0), "up") if authors => Focus::Author(following::Entry::All),
+            (Focus::Tool(_) | Focus::Filter(_), "down") if authors => {
+                Focus::Author(following::Entry::All)
+            }
             (Focus::Card(i), "ok") if crate::terminal() => return self.show(i),
             (Focus::Card(i), "ok") => return self.confirm.down(self, i),
             (Focus::Card(i), "toggle") => return self.show(i),
@@ -4565,7 +4443,7 @@ impl Browser {
                 } else if self.shell.family == UiFamily::LargeScreen && !posts && !tv_home.get() {
                     g.metrics.row_gap()
                 } else {
-                    g.spacing
+                    g.row_spacing()
                 },
             }
         };
@@ -4668,7 +4546,11 @@ impl Browser {
                 } else if phone_pgc {
                     pgc_home::line(self, at, pgc_lines, preview_offset.is_some())
                 } else if preview_offset.is_some() {
-                    self.video_card(move || geo.get().card_index(at.index()), None, false, true)
+                    self.video_card(
+                        move || geo.get().card_index(at.index()),
+                        card::Slot::Standalone,
+                        true,
+                    )
                 } else if posts {
                     self.social_row(at)
                 } else {
@@ -4703,7 +4585,7 @@ impl Browser {
             items.header(
                 when(
                     move || geo.get().featured && self.count.get() > 0,
-                    move || self.video_card(|| 0, None, false, preview_offset.is_some()),
+                    move || self.video_card(|| 0, card::Slot::Standalone, preview_offset.is_some()),
                 )
                 .otherwise(move || {
                     dynamic(move || {

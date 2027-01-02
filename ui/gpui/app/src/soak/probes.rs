@@ -151,7 +151,7 @@ fn emit_probe_metrics(metrics: &[(&str, f64)]) -> Result<()> {
     Ok(())
 }
 
-async fn wait_for_home(cx: &mut AsyncWindowContext) -> Result<()> {
+pub(super) async fn wait_for_home(cx: &mut AsyncWindowContext) -> Result<()> {
     cx.update(|_, cx| ui::take_painted_covers(cx))?;
     drawn(cx).await?;
     let deadline = Instant::now() + Duration::from_secs(10);

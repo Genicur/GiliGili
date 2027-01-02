@@ -18,7 +18,7 @@ use media_core::playback::{
     SuperResolution, Volume,
 };
 pub use ui_model::export::{ScreenshotFormat, ScreenshotPrefs};
-pub use ui_model::layout::{PlaybackLayout, PlaybackLayouts};
+pub use ui_model::layout::{PlaybackLayout, PlaybackLayouts, PlaybackSurface as LayoutTarget};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(from = "StoredStreamPrefs")]
@@ -267,6 +267,8 @@ mod vod_buffer {
 #[serde(default)]
 pub struct MediaPrefs {
     pub layouts: PlaybackLayouts,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    follow_last_layout: BTreeSet<LayoutTarget>,
     #[serde(flatten)]
     pub stream: StreamPrefs,
     pub hardware: HardwareDecode,
@@ -418,6 +420,7 @@ impl CdnChoice {
 }
 
 pub enum MediaChange {
+    Layout(LayoutTarget, bool),
     Volume(u16),
     AudioDelay(i32),
     AnimeRepair(AnimeScope, bool),
@@ -433,6 +436,7 @@ pub enum MediaChange {
 impl MediaChange {
     pub fn apply(&self, prefs: &mut MediaPrefs) {
         match self {
+            Self::Layout(target, theater) => prefs.layouts.set_theater(*target, *theater),
             Self::Volume(level) => prefs.volume.level = (*level).min(prefs.volume.limit),
             Self::AudioDelay(ms) => {
                 prefs.audio_delay_ms = media_core::playback::normalize_audio_delay_ms(*ms);
@@ -458,6 +462,7 @@ impl Default for MediaPrefs {
     fn default() -> Self {
         Self {
             layouts: PlaybackLayouts::default(),
+            follow_last_layout: BTreeSet::new(),
             stream: StreamPrefs::default(),
             hardware: HardwareDecode::Auto,
             hardware_frames: None,
@@ -489,6 +494,24 @@ impl Default for MediaPrefs {
 }
 
 impl MediaPrefs {
+    pub fn fixed_layout(&self, target: LayoutTarget) -> Option<PlaybackLayout> {
+        (!self.follow_last_layout.contains(&target)).then(|| self.layouts.get(target))
+    }
+
+    pub fn set_fixed_layout(&mut self, target: LayoutTarget, layout: Option<PlaybackLayout>) {
+        if let Some(layout) = layout {
+            self.follow_last_layout.remove(&target);
+            self.layouts.set(target, layout);
+        } else {
+            self.follow_last_layout.insert(target);
+        }
+    }
+
+    pub fn layout_change(&self, target: LayoutTarget, theater: bool) -> Option<MediaChange> {
+        (self.follow_last_layout.contains(&target) && self.layouts.is_theater(target) != theater)
+            .then_some(MediaChange::Layout(target, theater))
+    }
+
     pub fn video_enhancement(
         &self,
         kind: Option<SeasonKind>,
@@ -664,6 +687,35 @@ mod tests {
         MediaChange, MediaPrefs, MiniPlayerWidth, PlayerSidebarTab, PlayerSidebarWidth, VideoQuality,
         VideoQualityFilter, VideoQualityPreference,
     };
+
+    #[test]
+    fn follow_last_keeps_layouts_independent_and_preserves_fixed_defaults() {
+        use super::{LayoutTarget::*, PlaybackLayout::*};
+
+        let mut prefs: MediaPrefs =
+            serde_json::from_str(r#"{"layouts":{"bangumi":"theater"}}"#).unwrap();
+        assert_eq!(prefs.fixed_layout(Video), Some(Standard));
+        assert_eq!(prefs.fixed_layout(Bangumi), Some(Theater));
+        assert!(prefs.layout_change(Bangumi, false).is_none());
+        prefs.set_fixed_layout(Video, None);
+        prefs.set_fixed_layout(Bangumi, None);
+        assert!(prefs.layouts.is_theater(Bangumi));
+        prefs.layout_change(Video, true).unwrap().apply(&mut prefs);
+        prefs.layout_change(Bangumi, false).unwrap().apply(&mut prefs);
+        assert!(prefs.layout_change(Video, true).is_none());
+        assert!(prefs.layout_change(Live, true).is_none());
+
+        let saved = serde_json::to_string(&prefs).unwrap();
+        let mut restored: MediaPrefs = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.fixed_layout(Video), None);
+        assert_eq!(restored.fixed_layout(Bangumi), None);
+        assert_eq!(restored.fixed_layout(Live), Some(Standard));
+        assert_eq!(restored.layouts.get(Video), Theater);
+        assert_eq!(restored.layouts.get(Bangumi), Standard);
+        restored.set_fixed_layout(Video, Some(Standard));
+        assert_eq!(restored.layouts.get(Video), Standard);
+        assert!(restored.layout_change(Video, true).is_none());
+    }
 
     #[test]
     fn live_danmaku_preserves_legacy_sizes_and_scales_from_22_pixels() {

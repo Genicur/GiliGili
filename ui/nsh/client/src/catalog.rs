@@ -387,6 +387,7 @@ pub struct Loaded {
     pub page: Page,
     pub identity: Option<Identity>,
     pub order: Option<social::Order>,
+    pub timeline_head: Option<social::TimelineHead>,
     pub stale: bool,
 }
 
@@ -404,6 +405,7 @@ impl From<Page> for Loaded {
             issue: None,
             weekly_issues: Vec::new(),
             order: None,
+            timeline_head: None,
             stale: false,
         }
     }
@@ -541,22 +543,6 @@ pub async fn load_with_priority(
             browse_content(app, &route, cursor.as_ref(), &prefs, &filters, refresh)
         })
         .await
-}
-
-pub async fn load_history(
-    client: &crate::Client,
-    route: Browse,
-    cursor: Option<Cursor>,
-    previous: Option<Arc<library::HistoryPage>>,
-) -> Result<Loaded, RequestError> {
-    load_history_with_mode(
-        client,
-        route,
-        cursor,
-        previous,
-        app_core::snapshots::SnapshotLoad::Open,
-    )
-    .await
 }
 
 pub async fn load_history_with_mode(
@@ -881,7 +867,7 @@ impl PreparedUpload {
             account.cookie.as_ref(),
             account.authenticated,
         )?;
-        let Ok(part) = preview::part(&video, link) else {
+        let Ok(part) = preview::preload_part(&video, link) else {
             return Ok(None);
         };
         if !recording.is_current() || epoch != crate::snapshots::epoch() {
@@ -901,10 +887,19 @@ impl PreparedUpload {
     }
 
     pub fn opening_aspect(&self, link: &VideoLink) -> Option<f32> {
-        if !self.matches(link) || (link.part.is_none() && self.video.parts.len() > 1) {
+        if !self.matches(link) {
             return None;
         }
         let part = self.video.part(link.part).ok()?;
+        if link.part.is_none() && self.video.parts.len() > 1 {
+            let aspect = part.display_aspect?;
+            return self
+                .video
+                .parts
+                .iter()
+                .all(|p| p.display_aspect == Some(aspect))
+                .then_some(aspect);
+        }
         part.display_aspect
             .or_else(|| self.streams.aspect(part.cid))
     }
@@ -914,7 +909,10 @@ impl PreparedUpload {
     }
 
     pub fn streams_ready(&self) -> bool {
-        self.streams.catalog.lock().is_ok_and(|slot| slot.is_some())
+        self.streams
+            .catalog
+            .try_lock()
+            .is_ok_and(|slot| slot.is_some())
     }
 
     pub fn prepare(
@@ -1095,8 +1093,10 @@ impl Detail {
             .and_then(|mut slot| slot.take())
             .and_then(|p| p.take(&request))
         {
+            log::info!(target: "ui_nsh::features::feed", "preload streams_hit=true");
             return Ok(catalog);
         }
+        log::info!(target: "ui_nsh::features::feed", "preload streams_hit=false");
         request.fetch(app.streams())
     }
 
@@ -1305,8 +1305,10 @@ pub fn open_upload(
         && early.matches(&link)
         && early.streams.request.account == account
     {
+        log::info!(target: "ui_nsh::features::feed", "preload detail_hit=true");
         (Arc::unwrap_or_clone(early.video), Some(early.streams))
     } else {
+        log::info!(target: "ui_nsh::features::feed", "preload detail_hit=false");
         let video = app.catalog().detail_for_playback(
             &link.id,
             account.cookie.as_ref(),
@@ -2198,13 +2200,17 @@ mod tests {
             recording: records::recording(true).unwrap(),
             epoch: crate::snapshots::epoch(),
         };
-        let partial = PreparedUpload {
+        let mut partial = PreparedUpload {
             video: Arc::new(detail.video.clone()),
             streams: Arc::new(prepare()),
         };
         *partial.streams.catalog.lock().unwrap() = None;
         assert!(partial.matches(&detail.requested));
         assert!(!partial.streams_ready());
+        assert_eq!(partial.opening_aspect(&detail.requested), None);
+        Arc::make_mut(&mut partial.video).parts[1].display_aspect = Some(9. / 16.);
+        assert_eq!(partial.opening_aspect(&detail.requested), Some(9. / 16.));
+        Arc::make_mut(&mut partial.video).parts[1].display_aspect = Some(16. / 9.);
         assert_eq!(partial.opening_aspect(&detail.requested), None);
         let mut other_part = detail.requested.clone();
         other_part.part = Some(NonZeroU32::MIN);
@@ -2395,6 +2401,7 @@ mod tests {
             title: "搞机聊天".into(),
             streamer_id: Some(uid),
             streamer: Some("林长枫".into()),
+            streamer_avatar: None,
             area: Some("AI应用".into()),
             cover: None,
             first_frame: None,
@@ -2409,6 +2416,7 @@ mod tests {
             title: "搞机聊天".into(),
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             area: Some("AI应用".into()),
             cover: None,
             first_frame: None,

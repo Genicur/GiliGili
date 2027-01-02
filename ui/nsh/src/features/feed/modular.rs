@@ -1,4 +1,5 @@
-use super::{Browser, FeedLoad, Load};
+use super::{Browser, FeedLoad, Load, icon, kit, label, selection, tokens};
+use crate::theme::icons;
 use futures_util::{StreamExt, future::poll_fn, stream::FuturesUnordered};
 use nsh_core::prelude::*;
 use std::{
@@ -168,6 +169,144 @@ pub(super) fn viewport_window<L>(
         lookahead,
         jumped,
     }
+}
+
+pub(super) fn chip(name: String, selected: bool, press: impl Fn() + 'static) -> View {
+    view()
+        .flex_none()
+        .h(px(44.))
+        .justify_center()
+        .role(AccessibilityRole::Button)
+        .accessibility_state(move || selection(selected))
+        .label(name.clone())
+        .on_press(press)
+        .active(|v| v.opacity(0.6))
+        .child(
+            view()
+                .rounded(px(tokens::radius::SM))
+                .px(px(9.))
+                .py(px(5.))
+                .bg(move || {
+                    if selected {
+                        tokens::active_fill_rgba()
+                    } else {
+                        tokens::transparent()
+                    }
+                })
+                .child(label(
+                    name,
+                    14.,
+                    if selected {
+                        tokens::ACCENT
+                    } else {
+                        tokens::MUTED
+                    },
+                )),
+        )
+}
+
+pub(super) fn icon_action(
+    b: Browser,
+    glyph: &'static str,
+    name: &'static str,
+    press: impl Fn() + 'static,
+) -> View {
+    kit::controls::icon_button(b.shell.ui_ctx, glyph, name, || false, || false, press).opacity(0.7)
+}
+
+pub(super) fn editor_title(s: impl Into<String>) -> View {
+    view()
+        .h(px(42.))
+        .justify_center()
+        .child(label(s.into(), 15., tokens::INK).font_weight(tokens::TITLE_WEIGHT))
+}
+
+pub(super) fn editor_row() -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .h(px(54.))
+        .border_b_1()
+        .border_color(tokens::hairline)
+}
+
+pub(super) fn reorder<T>(rows: &mut Vec<T>, i: usize, distance: isize) {
+    if i < rows.len() {
+        let entry = rows.remove(i);
+        rows.insert(i.saturating_add_signed(distance).min(rows.len()), entry);
+    }
+}
+
+pub(super) fn editor_drag_row(
+    test_id: &str,
+    trailing_handle: bool,
+    content: View,
+    on_move: impl Fn(isize) + 'static,
+) -> View {
+    let y = animated_value(0.);
+    let moving = signal(false);
+    let handle = view()
+        .w(px(42.))
+        .h_full()
+        .items_center()
+        .justify_center()
+        .role(AccessibilityRole::Button)
+        .label("拖动排序")
+        .test_id(test_id)
+        .claim_touches(TouchClaim::on_start())
+        .on_responder_grant(move |_: &ResponderEvent| moving.set(true))
+        .on_responder_move(move |e: &ResponderEvent| y.set(e.gesture.delta.y.0))
+        .on_responder_terminate(move |_: &ResponderEvent| {
+            moving.set(false);
+            y.set(0.);
+        })
+        .on_responder_release(move |e: &ResponderEvent| {
+            moving.set(false);
+            y.set(0.);
+            let distance = (e.gesture.delta.y.0 / 54.).round() as isize;
+            if distance != 0 {
+                on_move(distance);
+            }
+        })
+        .child(icon(icons::MENU, 18., || tokens::MUTED.rgba()));
+    let line = editor_row()
+        .bind_translate_y(&y)
+        .style_when(moving, |v| v.bg(tokens::SELECTION).z_index(2));
+    if trailing_handle {
+        line.child(content).child(handle)
+    } else {
+        line.child(handle).child(content)
+    }
+}
+
+pub(super) fn skeleton_row(b: Browser) -> View {
+    let geo = b.geometry.get();
+    let paged = b.in_home_pager();
+    view()
+        .flex_row()
+        .gap(px(geo.spacing))
+        .pb(px(geo.row_spacing()))
+        .children((0..geo.columns).map(|_| {
+            view()
+                .w(px(geo.width))
+                .child(geo.metrics.skeleton(false, paged))
+        }))
+}
+
+pub(super) fn cards_row(b: Browser, start: usize, count: usize, preview: bool) -> View {
+    let geo = b.geometry.get();
+    view()
+        .w_full()
+        .flex_row()
+        .gap(px(geo.spacing))
+        .pb(px(geo.row_spacing()))
+        .children((start..start + count).map(|idx| {
+            view().w(px(geo.width)).child(b.video_card(
+                move || idx,
+                super::card::Slot::SectionRow { start, count },
+                preview,
+            ))
+        }))
 }
 
 #[cfg(test)]

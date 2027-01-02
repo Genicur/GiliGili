@@ -340,6 +340,11 @@ pub struct VoteChoice {
     pub count: Option<u64>,
 }
 
+pub struct DynamicPortal {
+    pub authors: Page<FollowedAuthor>,
+    pub rooms: Option<Vec<crate::live_browse::LiveRoomCard>>,
+}
+
 pub trait DynamicRead {
     fn dynamic_feed(
         &self,
@@ -348,12 +353,12 @@ pub trait DynamicRead {
         cookie: Option<&HeaderValue>,
     ) -> Result<FeedPage, RequestError>;
 
-    fn has_dynamic_feed_updates(
+    fn dynamic_feed_update_count(
         &self,
         source: Source,
         baseline: &str,
         cookie: Option<&HeaderValue>,
-    ) -> Result<Option<bool>, RequestError>;
+    ) -> Result<Option<u64>, RequestError>;
 
     fn dynamic_detail(
         &self,
@@ -362,6 +367,13 @@ pub trait DynamicRead {
     ) -> Result<Post, RequestError>;
 
     fn check_dynamic_visibility(&self, id: DynamicId) -> Result<bool, RequestError>;
+
+    fn dynamic_portal(&self, cookie: Option<&HeaderValue>) -> Result<DynamicPortal, RequestError> {
+        Ok(DynamicPortal {
+            authors: self.dynamic_followed(None, cookie)?,
+            rooms: None,
+        })
+    }
 
     fn dynamic_followed(
         &self,

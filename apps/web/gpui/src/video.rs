@@ -13,8 +13,8 @@ use image::RgbaImage;
 use media_core::{
     danmaku::Clock,
     playback::{
-        CdnEndpoint, Enhancement, Phase, PlaybackInfo, PlaybackStats, Status, SubtitleDelay,
-        SubtitleFile, VideoColor, VideoStreamInfo, interpolation,
+        CdnEndpoint, Phase, PlaybackInfo, PlaybackStats, Status, SubtitleDelay, SubtitleFile,
+        VideoColor, VideoStreamInfo,
     },
     source::Source,
     time::Instant,
@@ -259,10 +259,10 @@ impl Backend for WebVideoBackend {
         let path = PathBuf::from(format!("/browser-vtt-{id}.vtt"));
         let mut map = self.subtitles.lock().unwrap_or_else(|e| e.into_inner());
         map.insert(path.clone(), cues);
-        Ok(SubtitleFile::Vtt(Arc::new(PreparedVtt {
-            path,
-            registry: self.subtitles.clone(),
-        })))
+        Ok(SubtitleFile::MemoryVtt {
+            path: Arc::new(PreparedVtt { path, registry: self.subtitles.clone() }),
+            text: Arc::from(text),
+        })
     }
 
     fn wait_for_stopped_players(&self) {}
@@ -459,7 +459,6 @@ async fn run_video_loop(session: VideoLoopSession) {
         alive,
         subtitles,
     } = session;
-    reporter.begin_attempt();
 
     let mut volume = options.output.volume.level;
     let mut segment_muted = false;
@@ -722,7 +721,6 @@ async fn run_video_loop(session: VideoLoopSession) {
         let buf_end = buffered_end(video, position);
         let status = Status {
             phase,
-            exhausted_routes: None,
             position,
             duration,
             seekable: duration > 0.0,
@@ -744,12 +742,9 @@ async fn run_video_loop(session: VideoLoopSession) {
             secondary_subtitle_text: secondary_cues
                 .as_deref()
                 .and_then(|cues| active_cue_text(cues, position, subtitle_delay)),
-            subtitle_error: None,
             speed,
             volume: Some(volume),
-            super_resolution: Enhancement::default(),
-            interpolation: interpolation::Report::default(),
-            supports_super_resolution: false,
+            ..Status::default()
         };
 
         reporter.publish(Some(status), frame);
@@ -785,5 +780,26 @@ mod tests {
         let delayed = zero.step(Direction::Forward).step(Direction::Forward);
         assert_eq!(active_cue_text(&cues, 1.1, delayed), None);
         assert_eq!(active_cue_text(&cues, 1.3, delayed).as_deref(), Some("第一行 & 测试\n第二行"));
+    }
+
+    #[test]
+    fn prepare_vtt_keeps_in_memory_text_and_cleans_up_registry_on_drop() {
+        let backend = WebVideoBackend::new("https://example.test/media".to_owned());
+        let vtt = "WEBVTT\n\n00:00.000 --> 00:02.000\n浏览器字幕\n";
+        let prepared = backend.prepare_vtt(vtt);
+        assert!(prepared.is_ok());
+        if let Ok(file) = prepared {
+            let path = file.path().to_path_buf();
+            assert_eq!(file.text(), Some(vtt));
+            {
+                let map = backend.subtitles.lock().unwrap_or_else(|e| e.into_inner());
+                let registered = map.get(&path);
+                assert!(registered.is_some());
+                assert_eq!(registered.map(|cues| cues.len()), Some(1));
+            }
+            drop(file);
+            let map = backend.subtitles.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(!map.contains_key(&path));
+        }
     }
 }

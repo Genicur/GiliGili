@@ -12,9 +12,9 @@ use tokio::{
     time::timeout,
 };
 
-use app_core::cli::LaunchTarget;
+use app_core::cli::{LaunchTarget, MAX_PATH_BYTES};
 use super::{Activation, OPEN_FILE, ROOT_URI, Target, invalid_link, link_target, open_file_argument};
-use crate::desktop::video::{MAX_PATH_BYTES, validate_path_syntax};
+use crate::desktop::video::validate_path_syntax;
 
 const MAX_TOKEN_BYTES: usize = 4096;
 const MAX_FRAME_BYTES: usize = 6 * (MAX_PATH_BYTES + MAX_TOKEN_BYTES) + 128;
@@ -252,7 +252,12 @@ fn verify_peer(stream: &Stream) -> io::Result<()> {
 #[cfg(windows)]
 fn socket_name() -> io::Result<String> {
     let session = session_id(std::process::id())?;
-    Ok(if crate::package::is_packaged()? {
+    Ok(if let Some(root) = crate::package::portable_root() {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        root.canonicalize()?.hash(&mut hash);
+        format!("giligili.{session}.portable.{:016x}.links", hash.finish())
+    } else if crate::package::is_packaged()? {
         format!("giligili.{session}.package.links")
     } else {
         format!("giligili.{session}.links")

@@ -234,6 +234,41 @@ impl Pool {
         .await
     }
 
+    pub async fn live_buvid(&self, reference: String, claimed_uid: u64) -> Result<Option<String>> {
+        self.run(move |state| {
+            let previous = state.references.get(&reference).ok_or(UNAUTHORIZED)?;
+            let mid = previous.account().mid;
+            if claimed_uid != mid.get() {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            let session = state
+                .db
+                .session(mid)
+                .map_err(|_| FAILED)?
+                .filter(|s| s.cookies() == previous.cookies())
+                .ok_or(UNAUTHORIZED)?;
+            let buvid = state
+                .db
+                .buvid(Identity::Saved(mid))
+                .map_err(|_| FAILED)?
+                .map(|b| b.as_str().to_owned())
+                .or_else(|| session.cookies().get("buvid3").map(str::to_owned));
+            Ok(buvid)
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn save_buvid_for_test(
+        &self,
+        identity: Identity,
+        buvid: app_core::accounts::Buvid,
+    ) {
+        self.run(move |state| state.db.set_buvid(identity, Some(&buvid)).map_err(|_| FAILED))
+            .await
+            .unwrap();
+    }
+
     pub async fn guest(&self, value: String) -> Result<()> {
         self.run(move |s| {
             s.guest = value;
@@ -302,7 +337,19 @@ fn local(address: SocketAddr, peer: IpAddr, headers: &HeaderMap) -> bool {
 }
 
 impl Sessions {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn from_environment() -> std::result::Result<Self, Box<dyn std::error::Error>> {
+        #[cfg(windows)]
+        if let Some(root) = env::var_os(storage::COMPONENT_PORTABLE_ROOT).map(PathBuf::from) {
+            storage::set_roots(root.clone(), root.join("cache"))?;
+        }
+        let accounts = match env::var_os("GILIGILI_WEB_DATA_DIR").filter(|path| !path.is_empty()) {
+            Some(path) => PathBuf::from(path).join("accounts"),
+            None => storage::web_accounts_dir()?,
+        };
+        Ok(Self::new(accounts))
+    }
+
+    pub(super) fn new(root: PathBuf) -> Self {
         Self {
             root,
             launch: Mutex::default(),
@@ -339,11 +386,13 @@ impl Sessions {
     }
 
     pub fn get(&self, peer: IpAddr, headers: &HeaderMap) -> Result<Pool> {
+        self.get_by_token(header(headers, "x-gili-session"), peer, headers)
+    }
+
+    pub fn get_by_token(&self, session: &str, peer: IpAddr, headers: &HeaderMap) -> Result<Pool> {
         let mut browsers = self.browsers.lock().map_err(|_| FAILED)?;
         browsers.retain(|_, b| b.last_use.elapsed() < IDLE);
-        let b = browsers
-            .get_mut(header(headers, "x-gili-session"))
-            .ok_or(UNAUTHORIZED)?;
+        let b = browsers.get_mut(session).ok_or(UNAUTHORIZED)?;
         if b.address.is_some_and(|addr| !local(addr, peer, headers)) {
             return Err(StatusCode::FORBIDDEN);
         }
@@ -450,6 +499,32 @@ mod tests {
             Cookies::parse(&format!("SESSDATA={marker}; bili_jct=test-csrf")).unwrap(),
             Some("private-key".into()),
         )
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn portable_browser_uses_the_same_account_store_as_the_desktop() {
+        let Some(root) = env::var_os("GILI_TEST_WEB_ROOT") else {
+            let dir = tempfile::tempdir().unwrap();
+            let status = Command::new(env::current_exe().unwrap())
+                .env("GILI_TEST_WEB_ROOT", dir.path())
+                .env_remove("GILIGILI_WEB_DATA_DIR")
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(storage::COMPONENT_PORTABLE_ROOT, dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+        let root = PathBuf::from(root);
+        let sessions = Sessions::from_environment().unwrap();
+        let options = Options::parse_from(["web"]);
+        let addr = "127.0.0.1:8787".parse().unwrap();
+        let mut url = Url::parse("http://127.0.0.1:8787/").unwrap();
+        sessions.start(&options, addr, &mut url).unwrap();
+        let launch = sessions.launch.lock().unwrap();
+        assert_eq!(launch.as_ref().unwrap().database, root.join("data/accounts.sqlite3"));
+        assert_eq!(sessions.root, root.join("data/web/accounts"));
     }
 
     #[tokio::test]

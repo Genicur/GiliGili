@@ -12,9 +12,10 @@ workspace = true
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-app-core.workspace = true
-danmaku-core.workspace = true
 media-core.workspace = true
+
+[target.'cfg(any(target_os = "android", target_os = "ios", target_os = "tvos"))'.dependencies]
+danmaku-core.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21.1"

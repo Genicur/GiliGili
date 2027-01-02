@@ -22,6 +22,7 @@ pub struct OutputGate(Arc<OutputGateState>);
 #[derive(Default)]
 struct OutputGateState {
     levels: Mutex<Option<async_channel::Sender<f32>>>,
+    pictures: Mutex<Option<async_channel::Sender<super::adaptive::Picture>>>,
     muted: AtomicBool,
     video_hidden: AtomicBool,
     worker: OnceLock<Thread>,
@@ -34,6 +35,22 @@ impl OutputGate {
         {
             worker.unpark();
         }
+    }
+
+    pub fn subscribe_pictures(&self) -> async_channel::Receiver<super::adaptive::Picture> {
+        let (tx, rx) = async_channel::bounded(48);
+        *self.0.pictures.lock().unwrap_or_else(PoisonError::into_inner) = Some(tx);
+        rx
+    }
+
+    pub fn picture_sender(&self) -> Option<async_channel::Sender<super::adaptive::Picture>> {
+        self.0
+            .pictures
+            .try_lock()
+            .ok()?
+            .as_ref()
+            .filter(|tx| !tx.is_closed() && !tx.is_full())
+            .cloned()
     }
 
     pub fn subscribe_levels(&self) -> async_channel::Receiver<f32> {

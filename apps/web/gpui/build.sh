@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
 PATCHED_GPUI="$SCRIPT_DIR/target/patched-gpui"
-GPUI_REV="18afa42672223319508ddae84655fbf24c0caefb"
+GPUI_REV="2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 DIST_DIR="$SCRIPT_DIR/dist"
 TARGET_WASM="$SCRIPT_DIR/target/wasm32-unknown-unknown/release/giligili_gpui_web.wasm"
 

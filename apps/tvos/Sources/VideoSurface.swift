@@ -151,6 +151,7 @@ private final class AVPlayerSession {
     var watchdog: ManagedTask?
     var displayMatchTask: ManagedTask?
     var progress: Any?
+    var meter: AudioMeter?
     var observations: [NSKeyValueObservation] = []
     var itemNotifications: [NSObjectProtocol] = []
 
@@ -244,6 +245,8 @@ final class GiliGiliVideoSurface: UIView {
     private var foreground = UIApplication.shared.applicationState == .active
     private var audioReady = false
     private var backgroundAudioActive = false
+    private var meterRequested = false
+    private var meterTimer: ManagedTask?
     private var systemPlayback: SystemPlayback?
     private var backgroundPauseTimer: ManagedTask?
     private let pip = PlayerPictureInPicture()
@@ -573,21 +576,7 @@ final class GiliGiliVideoSurface: UIView {
         default: return
         }
         guard let value, !(value is NSNull) else {
-            #if os(iOS)
-            systemPlayback?.clearArtwork()
-            #endif
-            pausedLive = false
-            cancelPendingPiPHandoff()
-            stopPictureInPicture()
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            audioReady = false
-            transition(to: .idle)
-            source = nil
-            windowLight.restore()
-            systemPlayback?.setActive(false)
-            overlay.setSessionID(-1)
-            updateHostState(forceSystemMedia: true)
+            resetSourceSession(clearTarget: true)
             return
         }
         do {
@@ -601,17 +590,9 @@ final class GiliGiliVideoSurface: UIView {
                 updateHostState(forceSystemMedia: true)
                 return
             }
-            pausedLive = false
-            cancelPendingPiPHandoff()
-            stopPictureInPicture()
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            audioReady = false
-            transition(to: .idle)
-            #if os(iOS)
-            systemPlayback?.clearArtwork()
-            #endif
+            resetSourceSession(clearTarget: false)
             source = next
+            meterRequested = false
             overlay.setSessionID(next.id)
             retry.resetForNewSource()
             position = next.limit > 0 && next.position >= next.limit ? 0 : next.position
@@ -622,23 +603,32 @@ final class GiliGiliVideoSurface: UIView {
             applyWindowBrightness()
             open()
         } catch {
-            pausedLive = false
-            cancelPendingPiPHandoff()
-            stopPictureInPicture()
-            backgroundAudioActive = false
-            backgroundPauseTimer = nil
-            audioReady = false
-            transition(to: .idle)
-            source = nil
-            windowLight.restore()
-            systemPlayback?.setActive(false)
-            overlay.setSessionID(-1)
-            updateHostState(forceSystemMedia: true)
+            resetSourceSession(clearTarget: true)
             var status = emptyStatus(id: (value as? [String: Any])?["id"] as? NSNumber ?? 0)
             status["phase"] = "error"
             status["errorCategory"] = "invalid_source"
             status["error"] = "播放地址或参数无效，请重新打开视频。"
             emitEvent("status", status)
+        }
+    }
+
+    private func resetSourceSession(clearTarget: Bool) {
+        #if os(iOS)
+        systemPlayback?.clearArtwork()
+        #endif
+        pausedLive = false
+        cancelPendingPiPHandoff()
+        stopPictureInPicture()
+        backgroundAudioActive = false
+        backgroundPauseTimer = nil
+        audioReady = false
+        transition(to: .idle)
+        if clearTarget {
+            source = nil
+            windowLight.restore()
+            systemPlayback?.setActive(false)
+            overlay.setSessionID(-1)
+            updateHostState(forceSystemMedia: true)
         }
     }
 
@@ -656,6 +646,10 @@ final class GiliGiliVideoSurface: UIView {
                 self?.updateSystemPlayback(force: true)
             }
         #endif
+        case "audioMeter", "stopAudioMeter":
+            guard source.audioOnly, (value as? NSNumber)?.int64Value == source.id else { return }
+            meterRequested = name == "audioMeter"
+            updateMeter()
         case "backgroundAudio", "stopBackgroundAudio":
             guard let id = GiliGiliVideoSource.number(value), Int64(id) == source.id else { return }
             if name == "stopBackgroundAudio" {
@@ -2041,6 +2035,7 @@ final class GiliGiliVideoSurface: UIView {
     }
 
     private func teardownCurrentState() {
+        stopMeter()
         displayMatch.clear()
         audioReady = false
         switch state {
@@ -2300,6 +2295,53 @@ final class GiliGiliVideoSurface: UIView {
         return data
     }
 
+    private var meterActive: Bool {
+        meterRequested && foreground && window != nil && !muted && volume > 0 && isCurrentlyPlaying
+    }
+
+    private func stopMeter() {
+        guard meterTimer != nil else { return }
+        meterTimer = nil
+        switch state {
+        case .active(.mpv(let session)): _ = session.mpv.audioLevel(false)
+        case .active(.avPlayer(let session)): session.meter?.setEnabled(false)
+        default: break
+        }
+    }
+
+    private func updateMeter() {
+        guard meterActive, let id = source?.id else {
+            stopMeter()
+            return
+        }
+        guard meterTimer == nil else { return }
+        if case .active(.avPlayer(let session)) = state {
+            if session.meter == nil {
+                let meter = AudioMeter()
+                guard let item = session.player.currentItem, meter.install(on: item) else { return }
+                session.meter = meter
+            }
+            session.meter?.setEnabled(true)
+        }
+        meterTimer = ManagedTask(Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.source?.id == id, self.meterActive else {
+                    self?.stopMeter()
+                    return
+                }
+                switch self.state {
+                case .active(.mpv(let session)):
+                    let level = session.mpv.audioLevel(true)
+                    if level >= 0 { self.emitEvent("audioLevel", ["id": id, "level": level]) }
+                case .active(.avPlayer(let session)):
+                    if let rms = session.meter?.read() { self.emitEvent("audioLevel", ["id": id, "rms": rms]) }
+                default: return
+                }
+                try? await Task.sleep(nanoseconds: 42_000_000)
+            }
+        })
+    }
+
     private func emitStatus() {
         updateHostState()
         guard let source, let data = statusPayload(for: source) else { return }
@@ -2314,6 +2356,7 @@ final class GiliGiliVideoSurface: UIView {
     }
 
     private func updateHostState(forceSystemMedia: Bool = false) {
+        updateMeter()
         let attached = window != nil
         let visible = foreground && attached && !isHidden
         #if os(tvOS) || os(iOS)

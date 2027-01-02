@@ -2714,7 +2714,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -3293,7 +3293,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -3317,7 +3317,7 @@ dependencies = [
 [[package]]
 name = "gpui_bench_metrics"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "criterion",
@@ -3329,7 +3329,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3339,7 +3339,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "bytes",
@@ -3357,7 +3357,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -3373,7 +3373,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "async-task",
@@ -3413,7 +3413,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -3434,7 +3434,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -3476,7 +3476,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -3515,7 +3515,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3544,7 +3544,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -3572,7 +3572,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -3580,7 +3580,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "etagere",
@@ -3598,7 +3598,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "ash",
@@ -3631,7 +3631,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "async-task",
  "backtrace",
@@ -3645,7 +3645,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "schemars",
  "serde",
@@ -3655,7 +3655,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "heapless",
  "rayon",
@@ -3664,7 +3664,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "anyhow",
  "log",
@@ -3675,7 +3675,7 @@ dependencies = [
 [[package]]
 name = "gpui_video_frame"
 version = "0.3.0"
-source = "git+https://github.com/mengdehong/gpui.git?rev=18afa42672223319508ddae84655fbf24c0caefb#18afa42672223319508ddae84655fbf24c0caefb"
+source = "git+https://github.com/mengdehong/gpui.git?rev=2131a301f2694cf56ce4af82ccbbddb8085f53ed#2131a301f2694cf56ce4af82ccbbddb8085f53ed"
 dependencies = [
  "drm-fourcc",
  "image",
@@ -5028,7 +5028,6 @@ dependencies = [
 name = "media-mpv-desktop"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "block2 0.6.2",
  "cc",
  "desktop-components",
@@ -5051,7 +5050,6 @@ dependencies = [
  "rcgen",
  "rustls",
  "serde_json",
- "sha2 0.10.9",
  "smallvec",
  "tempfile",
  "windows 0.62.2",
@@ -5178,6 +5176,28 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "mp4-atom"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3d7433df407a636db7047600422af07145adf6ee25e0622745b0131516dbc3c"
+dependencies = [
+ "derive_more",
+ "num",
+ "pastey 0.2.3",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "mp4-track"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cea6f982e5cd76cb57f3ba968b5079446e3eaf5b0239533e0f1854b015a24700"
+dependencies = [
+ "mp4-atom",
 ]
 
 [[package]]
@@ -8036,6 +8056,7 @@ dependencies = [
  "dirs 5.0.1",
  "http",
  "media-core",
+ "mp4-track",
  "proptest",
  "reqwest 0.13.5",
  "roxmltree 0.21.2",
@@ -8956,7 +8977,6 @@ dependencies = [
  "gpui-kit",
  "http",
  "image",
- "regex",
  "serde",
  "ui-account",
  "ui-comments",
@@ -9035,7 +9055,6 @@ dependencies = [
  "chrono",
  "gpui",
  "gpui-kit",
- "regex",
  "ui-account",
  "ui-comments",
  "ui-core",
@@ -9087,7 +9106,6 @@ dependencies = [
  "media-core",
  "platform",
  "regex",
- "tempfile",
  "ui-account",
  "ui-core",
  "ui-downloads",
@@ -10298,26 +10316,6 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
-
-[[package]]
-name = "xtask"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "libmpv2-sys",
- "reqwest 0.13.5",
- "ring",
- "roxmltree 0.21.2",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "toml 1.2.3+spec-1.1.0",
- "windows-sys 0.61.2",
- "zip",
-]
 
 [[package]]
 name = "xxhash-rust"

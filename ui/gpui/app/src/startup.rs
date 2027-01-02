@@ -155,7 +155,6 @@ fn join<T>(worker: JoinHandle<T>) -> T {
 pub(super) fn prepare_web(
     local: Arc<dyn LocalData<Settings>>,
     connect: impl FnOnce(&NetworkPrefs) -> Result<Application, String> + Send + 'static,
-    restore_session: bool,
 ) -> Startup {
     ui_core::preferences::init_update_channel(env!("CARGO_PKG_VERSION"));
     Startup {
@@ -164,7 +163,7 @@ pub(super) fn prepare_web(
                 local.record_error("应用数据重置未完成", &error);
                 format!("应用数据重置未完成。{error}")
             });
-            let data = Data::prepare(local.as_ref(), reset_error, restore_session, connect)?;
+            let data = Data::prepare(local.as_ref(), reset_error, false, connect)?;
             let resources = WindowResources {
                 fonts: InterfaceFonts::prepare(local.as_ref(), text),
                 placement: platform::desktop::Placement::load(),
@@ -172,15 +171,6 @@ pub(super) fn prepare_web(
             Ok((data, resources))
         }),
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-pub(super) fn begin(
-    local: Arc<dyn LocalData<Settings>>,
-    connect: impl FnOnce(&NetworkPrefs) -> Result<Application, String> + Send + 'static,
-    restore_session: bool,
-) -> (gpui_kit::Application, Startup) {
-    (gpui_kit::application(), prepare_web(local, connect, restore_session))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

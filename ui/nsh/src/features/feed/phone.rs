@@ -1,6 +1,36 @@
 use super::*;
 use nsh_core::{TouchEvent, TouchPhase};
 
+pub(super) fn video_grid(grid: &mut Geometry, route: &Browse) {
+    use app_core::{favorites::FavoriteCategory, search::Category};
+    use nsh_client::{
+        creator::Shelf,
+        library::{HistoryFilter, Query},
+    };
+    if grid.columns != 2 || grid.portrait {
+        return;
+    }
+    let videos = match route {
+        Browse::Search(q) => matches!(q.category, Category::All | Category::Live),
+        Browse::Creator(q) => !matches!(
+            q.at.shelf.parent(),
+            Shelf::Audio | Shelf::Comics | Shelf::Articles | Shelf::Books
+        ),
+        Browse::Library(Query::Category(category), _) => {
+            matches!(category, FavoriteCategory::Courses)
+        }
+        Browse::Library(Query::History { category, .. }, _) => !matches!(
+            category,
+            HistoryFilter::Article | HistoryFilter::ArticleList
+        ),
+        Browse::Mine => false,
+        _ => true,
+    };
+    if videos {
+        grid.fit_two_column_phone();
+    }
+}
+
 fn slide(b: Browser, old: &Browse, new: &Browse) -> Option<f32> {
     fn primary(route: &Browse) -> bool {
         !phone_subpage(route)
@@ -872,6 +902,7 @@ impl Browser {
             self.shell.preferences.with_untracked(|p| p.card_density),
             saved.map(|(g, _)| g.columns as u16),
         );
+        video_grid(&mut geometry, &route);
         if tab == Tab::Feed(Home::Recommended) {
             geometry.feature_first(ctx, count);
         }

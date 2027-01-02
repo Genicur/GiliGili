@@ -96,7 +96,7 @@ use ui_core::{
         playback_backend,
     },
 };
-pub use ui_core::playback::ListPlayback;
+pub(crate) use ui_core::playback::ListPlayback;
 use ui_dynamics as dynamics_view;
 use ui_library::{favorites_view, library_view, pgc_reviews, relations_view};
 use ui_messages as messages_view;
@@ -1183,7 +1183,9 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_detail_with_presentation(link, open, None, window, cx);
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.open_detail_with_presentation(link, open, None, window, cx);
+        });
     }
 
     fn open_detail_with_presentation(
@@ -1226,14 +1228,21 @@ impl MainView {
             cx.notify();
             return;
         };
-        self.push_detail(Departure::Playback, window, cx, |view, window, cx| {
-            cx.new(|cx| {
-                let mut detail =
-                    DetailView::season(playback, start, open, view.timer.clone(), window, cx);
-                detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
-                detail
-            })
-        });
+        let show = move |view: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            view.push_detail(Departure::Playback, window, cx, |view, window, cx| {
+                cx.new(|cx| {
+                    let mut detail =
+                        DetailView::season(playback, start, open, view.timer.clone(), window, cx);
+                    detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
+                    detail
+                })
+            });
+        };
+        if matches!(open, SeasonOpen::Advance) {
+            show(self, window, cx);
+        } else {
+            self.open_playback(window, cx, show);
+        }
     }
 
     fn open_pgc_url(&mut self, url: &url::Url, window: &mut Window, cx: &mut Context<Self>) {
@@ -1241,7 +1250,9 @@ impl MainView {
     }
 
     fn open_live(&mut self, room: NonZeroU64, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_live_window(live_view::LiveVisit::Open(room), None, window, cx);
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.open_live_window(live_view::LiveVisit::Open(room), None, window, cx);
+        });
     }
 
     fn live_route(
@@ -1265,7 +1276,7 @@ impl MainView {
             if matches!(view.playback_route(), Some(Route::Live { view: active, .. }) if active == live)
             {
                 view.edit_settings(window, cx, |settings| change.apply(&mut settings.media));
-                if matches!(change, MediaChange::PreferredCdn(..)) {
+                if matches!(change, MediaChange::PreferredCdn(..) | MediaChange::Layout(..)) {
                     let error = view.settings_panel.error(cx).map(str::to_owned);
                     live.update(cx, |live, cx| match error {
                         Some(error) => live.player_hint(error, window, cx),
@@ -1311,8 +1322,10 @@ impl MainView {
             window.push_notification(format!("无法打开本地视频：{error}"), cx);
             return;
         }
-        self.push_detail(Departure::Playback, window, cx, |view, window, cx| {
-            cx.new(|cx| DetailView::local(path, view.timer.clone(), window, cx))
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.push_detail(Departure::Playback, window, cx, |view, window, cx| {
+                cx.new(|cx| DetailView::local(path, view.timer.clone(), window, cx))
+            });
         });
     }
 
@@ -1334,12 +1347,14 @@ impl MainView {
         let Some(playlist) = Playlist::new(entries, index, media_core::playlist::Order::Forward) else {
             return;
         };
-        self.push_detail(Departure::Playback, window, cx, |view, window, cx| {
-            cx.new(|cx| {
-                let mut detail = DetailView::offline(playlist, view.timer.clone(), window, cx);
-                detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
-                detail
-            })
+        self.open_playback(window, cx, move |view, window, cx| {
+            view.push_detail(Departure::Playback, window, cx, |view, window, cx| {
+                cx.new(|cx| {
+                    let mut detail = DetailView::offline(playlist, view.timer.clone(), window, cx);
+                    detail.set_danmaku_preferences(view.settings.danmaku.clone(), None, cx);
+                    detail
+                })
+            });
         });
     }
 
@@ -1388,6 +1403,7 @@ impl MainView {
                 if matches!(
                     change,
                     MediaChange::PreferredCdn(..)
+                        | MediaChange::Layout(..)
                         | MediaChange::AnimeRepair(..)
                         | MediaChange::PlayerSidebarWidth(_)
                         | MediaChange::TheaterSidebarOpen(_)
@@ -2223,8 +2239,7 @@ impl Render for MainView {
             self.reduce_live_preview_motion(window, cx);
             self.clear_feed_preview(Some(window), cx);
         }
-        let image_scope = self.history.current().image_claim_scope();
-        ui::begin_image_cache_frame(window, self.history.current_visit_id(), image_scope, cx);
+        ui::begin_image_cache_frame(window, self.history.current_visit_id(), cx);
         let feed_cover_frame = match self.history.current() {
             Route::List(Page::Home(_), _) => ui::FeedCoverFrame::Home,
             Route::List(Page::Section(Destination::Search), _) => ui::FeedCoverFrame::Search,
@@ -2742,12 +2757,82 @@ impl Render for MainView {
     }
 }
 
-pub fn run<B: Backend + 'static>(
-    local: impl LocalData<Settings> + 'static,
-    playback_backend: impl FnOnce(Application) -> B + 'static,
-    connect: impl FnOnce(&app_core::NetworkPrefs) -> Result<Application, String> + Send + 'static,
+fn init_gpui_defaults(cx: &mut gpui_kit::App) {
+    cx.set_global(gpui::ScrollPhysics::Exponential { decay_per_ms: 0.9975 });
+    gpui_kit::init(cx);
+    gpui_kit::component::set_locale("zh-CN");
+    gpui_kit::component::tooltip::TooltipDefaults::new()
+        .with_move_transition(false)
+        .install(cx);
+    ui::icons::install(cx);
+}
+
+struct StartupGlobals<'a> {
+    api: Application,
+    history: LocalHistory,
+    local_blocks: ui_core::feed::LocalBlocks,
+    settings: Settings,
+    accounts: Option<&'a account_view::SavedAccounts>,
+}
+
+fn install_app_globals<B: Backend + 'static>(
+    globals: StartupGlobals<'_>,
+    local: Arc<dyn LocalData<Settings>>,
+    playback_backend: impl FnOnce(Application) -> B,
+    cx: &mut gpui_kit::App,
 ) {
-    run_with_input(local, playback_backend, connect, StartupInput::FromEnv, false, |_, _| {});
+    let StartupGlobals { api, history, local_blocks, settings, accounts } = globals;
+    cx.set_global(history);
+    cx.set_global(local_blocks);
+    let backend = playback_backend(api.clone());
+    Services::install(api, local, Arc::new(backend), cx);
+    AccountChanges::on_publish(watch_sync::reconcile, cx);
+    media_session::init(settings.media.system_media, cx);
+    let incognito = Incognito::from_settings(&settings);
+    application(cx).set_browsing_persistence(!incognito.is_enabled());
+    cx.set_global(incognito);
+    SuspendedPlayback::init(ui::release_visit_images, cx);
+    cx.observe_global::<ReclaimCaches>(|cx| {
+        navigation::PageSnapshotCache::clear(cx);
+        ui_core::feed::VideoIntent::clear(cx);
+    })
+    .detach();
+    let offline_root = downloads::cache_path(settings.offline_cache_path.as_ref(), cx);
+    sponsor::init(&settings.segments, cx);
+    cx.set_global(CurrentSettings(settings));
+    watch_sync::init(cx);
+    ui_core::danmaku::RuleSync::init(cx);
+    downloads::init(offline_root, cx);
+    cx.set_global(comments::Integrations {
+        login_button: |id, purpose, cx, resume| {
+            account_view::login_button(id, purpose, cx, resume).into_any_element()
+        },
+        offer_login: |target, window, cx, resume| {
+            account_view::offer_login(target, window, cx, resume);
+        },
+        download_panel: |source, window, cx| {
+            cx.new(|cx| downloads::DownloadPanel::new(source, downloads::Origin::Comments, window, cx))
+                .into()
+        },
+    });
+    ui_settings::init_updates(cx);
+    desktop::shell::init(accounts, cx);
+    #[cfg(target_os = "macos")]
+    desktop::app_menu::init(cx);
+    bind_application_keys(cx);
+    ui::player::input::bind_fullscreen_tabs(cx);
+    cx.set_global(gallery::VideoFilterMenu(MainView::video_filter_menu));
+    gallery::bind_keys(cx);
+}
+
+fn start_background_services(cx: &mut gpui_kit::App) {
+    if ui_core::capabilities().offline_downloads {
+        downloads::start(cx);
+    }
+    if watch_sync::scope(cx).is_some() {
+        watch_sync::refresh(false, cx);
+    }
+    ui_settings::check_on_startup(cx);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2767,13 +2852,17 @@ pub fn run_with_target<B: Backend + 'static>(
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 enum StartupInput {
+    #[cfg(any(feature = "playback-test", feature = "memory-soak"))]
     FromEnv,
-    #[cfg(not(target_arch = "wasm32"))]
     Resolved(Option<app_core::cli::LaunchTarget>),
 }
 
-#[allow(dead_code)]
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "playback-test", feature = "memory-soak")
+))]
 fn run_with<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
     playback_backend: impl FnOnce(Application) -> B + 'static,
@@ -2784,6 +2873,7 @@ fn run_with<B: Backend + 'static>(
     run_with_input(local, playback_backend, connect, StartupInput::FromEnv, background, started);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn run_with_input<B: Backend + 'static>(
     local: impl LocalData<Settings> + 'static,
     playback_backend: impl FnOnce(Application) -> B + 'static,
@@ -2797,10 +2887,6 @@ fn run_with_input<B: Backend + 'static>(
     .then(ui_core::time::Instant::now);
     let perf_worker = std::env::var_os("GILIGILI_PERF_WORKER");
     let passive = !background && perf_worker.as_deref() == Some(std::ffi::OsStr::new("1"));
-    #[cfg(target_arch = "wasm32")]
-    let _ = startup_input;
-    #[cfg(target_arch = "wasm32")]
-    let (activations, restore_session) = (async_channel::unbounded().1, false);
     #[cfg(any(target_os = "linux", windows))]
     let (activations, restore_session) = if background
         || matches!(
@@ -2810,6 +2896,7 @@ fn run_with_input<B: Backend + 'static>(
         (async_channel::unbounded().1, false)
     } else {
         match match startup_input {
+            #[cfg(any(feature = "playback-test", feature = "memory-soak"))]
             StartupInput::FromEnv => platform::desktop::links::start(),
             StartupInput::Resolved(target) => platform::desktop::links::start_with_target(target),
         } {
@@ -2848,6 +2935,7 @@ fn run_with_input<B: Backend + 'static>(
 
         let (sender, receiver) = async_channel::unbounded();
         let initial = match startup_input {
+            #[cfg(any(feature = "playback-test", feature = "memory-soak"))]
             StartupInput::FromEnv => Activation::from_args(std::env::args_os().skip(1)),
             StartupInput::Resolved(target) => Activation::from_launch_target(target),
         };
@@ -2875,23 +2963,14 @@ fn run_with_input<B: Backend + 'static>(
         if background {
             cx.set_activation_policy(gpui::ActivationPolicy::Accessory);
         }
-        cx.set_global(gpui::ScrollPhysics::Exponential { decay_per_ms: 0.9975 });
-        gpui_kit::init(cx);
-        gpui_kit::component::set_locale("zh-CN");
-        gpui_kit::component::tooltip::TooltipDefaults::new()
-            .with_move_transition(false)
-            .install(cx);
-        ui::icons::install(cx);
+        init_gpui_defaults(cx);
         let (data, startup::WindowResources { fonts, placement }) =
             match startup.finish(cx.text_system()) {
                 Ok(ready) => ready,
                 Err(error) => {
                     local.record_error("无法初始化网络", &error);
                     eprintln!("无法初始化网络。{error}");
-                    #[cfg(not(target_arch = "wasm32"))]
                     std::process::exit(1);
-                    #[cfg(target_arch = "wasm32")]
-                    return;
                 }
             };
         let startup::Data {
@@ -2918,51 +2997,20 @@ fn run_with_input<B: Backend + 'static>(
             }
             settings.media.system_media.enabled = false;
         }
-        cx.set_global(history);
-        cx.set_global(local_blocks);
-        let backend = playback_backend(api.clone());
-        Services::install(api, local.clone(), Arc::new(backend), cx);
-        AccountChanges::on_publish(watch_sync::reconcile, cx);
-        media_session::init(settings.media.system_media, cx);
-        let incognito = Incognito::from_settings(&settings);
-        application(cx).set_browsing_persistence(!incognito.is_enabled());
-        cx.set_global(incognito);
-        SuspendedPlayback::init(ui::release_visit_images, cx);
-        cx.observe_global::<ReclaimCaches>(|cx| {
-            navigation::PageSnapshotCache::clear(cx);
-            ui_core::feed::VideoIntent::clear(cx);
-        })
-        .detach();
-        let offline_root = downloads::cache_path(settings.offline_cache_path.as_ref(), cx);
         let window_prefs = settings.window;
         let window_backdrop = settings.window_backdrop();
-        sponsor::init(&settings.segments, cx);
-        cx.set_global(CurrentSettings(settings));
-        watch_sync::init(cx);
-        ui_core::danmaku::RuleSync::init(cx);
-        downloads::init(offline_root, cx);
-        cx.set_global(comments::Integrations {
-            login_button: |id, purpose, cx, resume| {
-                account_view::login_button(id, purpose, cx, resume).into_any_element()
+        install_app_globals(
+            StartupGlobals {
+                api,
+                history,
+                local_blocks,
+                settings,
+                accounts: accounts.as_ref().ok(),
             },
-            offer_login: |target, window, cx, resume| {
-                account_view::offer_login(target, window, cx, resume);
-            },
-            download_panel: |source, window, cx| {
-                cx.new(|cx| {
-                    downloads::DownloadPanel::new(source, downloads::Origin::Comments, window, cx)
-                })
-                .into()
-            },
-        });
-        ui_settings::init_updates(cx);
-        desktop::shell::init(accounts.as_ref().ok(), cx);
-        #[cfg(target_os = "macos")]
-        desktop::app_menu::init(cx);
-        bind_application_keys(cx);
-        ui::player::input::bind_fullscreen_tabs(cx);
-        cx.set_global(gallery::VideoFilterMenu(MainView::video_filter_menu));
-        gallery::bind_keys(cx);
+            local.clone(),
+            playback_backend,
+            cx,
+        );
         #[cfg(target_os = "macos")]
         let session = session.filter(|_| activations.is_empty());
         let opening_external_target = !activations.is_empty();
@@ -3021,10 +3069,7 @@ fn run_with_input<B: Backend + 'static>(
             if let Err(error) = opening.await {
                 local.record_error("无法打开主窗口", &error.to_string());
                 eprintln!("Could not open the {APP_NAME} window: {error:#}");
-                #[cfg(not(target_arch = "wasm32"))]
                 std::process::exit(1);
-                #[cfg(target_arch = "wasm32")]
-                return;
             }
             if background || passive {
                 return;
@@ -3034,15 +3079,7 @@ fn run_with_input<B: Backend + 'static>(
                 cx.activate(true);
             });
             let _ = first_draw.recv().await;
-            cx.update(|cx| {
-                if ui_core::capabilities().offline_downloads {
-                    downloads::start(cx);
-                }
-                if watch_sync::scope(cx).is_some() {
-                    watch_sync::refresh(false, cx);
-                }
-                ui_settings::check_on_startup(cx);
-            });
+            cx.update(start_background_services);
         })
         .detach();
     });
@@ -3060,16 +3097,10 @@ pub fn run_web<B: Backend + 'static>(
 ) -> gpui::ApplicationHandle {
     let local: Arc<dyn LocalData<Settings>> = Arc::new(local);
     diagnostics::install_panic_hook(local.clone());
-    let startup = startup::prepare_web(local.clone(), connect, false);
+    let startup = startup::prepare_web(local.clone(), connect);
     let app = app.with_assets(ui::icons::Icons).with_quit_mode(QuitMode::Explicit);
     app.run_embedded(move |cx| {
-        cx.set_global(gpui::ScrollPhysics::Exponential { decay_per_ms: 0.9975 });
-        gpui_kit::init(cx);
-        gpui_kit::component::set_locale("zh-CN");
-        gpui_kit::component::tooltip::TooltipDefaults::new()
-            .with_move_transition(false)
-            .install(cx);
-        ui::icons::install(cx);
+        init_gpui_defaults(cx);
         if !fonts.is_empty()
             && let Err(error) = cx.text_system().add_fonts(fonts)
         {
@@ -3104,48 +3135,19 @@ pub fn run_web<B: Backend + 'static>(
             local.record_error("自定义字体加载失败", &error);
             settings_error.get_or_insert(error);
         }
-        cx.set_global(history);
-        cx.set_global(local_blocks);
-        let backend = playback_backend(api.clone());
-        Services::install(api, local.clone(), Arc::new(backend), cx);
-        AccountChanges::on_publish(watch_sync::reconcile, cx);
-        media_session::init(settings.media.system_media, cx);
-        let incognito = Incognito::from_settings(&settings);
-        application(cx).set_browsing_persistence(!incognito.is_enabled());
-        cx.set_global(incognito);
-        SuspendedPlayback::init(ui::release_visit_images, cx);
-        cx.observe_global::<ReclaimCaches>(|cx| {
-            navigation::PageSnapshotCache::clear(cx);
-            ui_core::feed::VideoIntent::clear(cx);
-        })
-        .detach();
-        let offline_root = downloads::cache_path(settings.offline_cache_path.as_ref(), cx);
         let window_prefs = settings.window;
-        sponsor::init(&settings.segments, cx);
-        cx.set_global(CurrentSettings(settings));
-        watch_sync::init(cx);
-        ui_core::danmaku::RuleSync::init(cx);
-        downloads::init(offline_root, cx);
-        cx.set_global(comments::Integrations {
-            login_button: |id, purpose, cx, resume| {
-                account_view::login_button(id, purpose, cx, resume).into_any_element()
+        install_app_globals(
+            StartupGlobals {
+                api,
+                history,
+                local_blocks,
+                settings,
+                accounts: accounts.as_ref().ok(),
             },
-            offer_login: |target, window, cx, resume| {
-                account_view::offer_login(target, window, cx, resume);
-            },
-            download_panel: |source, window, cx| {
-                cx.new(|cx| {
-                    downloads::DownloadPanel::new(source, downloads::Origin::Comments, window, cx)
-                })
-                .into()
-            },
-        });
-        ui_settings::init_updates(cx);
-        desktop::shell::init(accounts.as_ref().ok(), cx);
-        bind_application_keys(cx);
-        ui::player::input::bind_fullscreen_tabs(cx);
-        cx.set_global(gallery::VideoFilterMenu(MainView::video_filter_menu));
-        gallery::bind_keys(cx);
+            local.clone(),
+            playback_backend,
+            cx,
+        );
         let mut startup = MainView::prepare(session, accounts, cx);
         startup.wallpaper = wallpaper;
         let (presented, first_draw) = async_channel::bounded(1);
@@ -3170,15 +3172,7 @@ pub fn run_web<B: Backend + 'static>(
             }
             cx.update(|cx| cx.activate(true));
             let _ = first_draw.recv().await;
-            cx.update(|cx| {
-                if ui_core::capabilities().offline_downloads {
-                    downloads::start(cx);
-                }
-                if watch_sync::scope(cx).is_some() {
-                    watch_sync::refresh(false, cx);
-                }
-                ui_settings::check_on_startup(cx);
-            });
+            cx.update(start_background_services);
         })
         .detach();
     })

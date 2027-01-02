@@ -388,13 +388,8 @@ impl VideoOutput for Renderer<'_> {
     type Frame = Frame;
     type Capture = Infallible;
 
-    fn command(&mut self, command: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
-        match command {
-            VideoCommand::Resize(size) => self.viewport = viewport(size, self.limit),
-            VideoCommand::SetMirror(mirror) => self.picture.set_mirrored(mirror),
-            _ => return Changes::default(),
-        }
-        Changes { redraw: true, ..Default::default() }
+    fn command(&mut self, _: VideoCommand, _: &Phase, _: &mut Measurements) -> Changes {
+        Changes::default()
     }
 
     fn capture(&self, request: Infallible) {
@@ -527,9 +522,7 @@ mod tests {
         for i in 0..(w * h) {
             raw.extend_from_slice(&[(i * 11) as u8, (i * 23 + 5) as u8, (i * 37 + 9) as u8]);
         }
-        let Some(ref_img) = RgbImage::from_raw(w as u32, h as u32, raw.clone()) else {
-            return;
-        };
+        let ref_img = RgbImage::from_raw(w as u32, h as u32, raw.clone()).unwrap();
         for angle in [0_i64, 90, 180, 270] {
             let mut buf = pool.acquire(raw.len());
             buf.copy_from_slice(&raw);
@@ -561,6 +554,10 @@ mod tests {
                 }
             }
         }
+
+        let mut cropped = vec![0xAA_u8; 3 * 3];
+        copy_fitted_rgb24(&raw, w, h, &mut cropped, 3, 1);
+        assert_eq!(&cropped[..], &raw[(w + 1) * 3..(w + 4) * 3]);
     }
 
     #[test]

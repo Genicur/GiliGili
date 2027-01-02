@@ -143,6 +143,7 @@ type Departure = Stored<Box<dyn Fn() -> Option<Previous>>>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Navigation {
+    pub(super) opening: Signal<Option<ElementRef>>,
     departure: Stored<Option<Departure>>,
     pub route: Signal<DetailRoute>,
     pub(super) audio: Signal<Option<strip::Strip>>,
@@ -156,6 +157,7 @@ pub(crate) struct Navigation {
 impl Navigation {
     pub fn new() -> Self {
         Self {
+            opening: signal_with(None, SignalEquals::Never),
             route: signal_with(DetailRoute::Closed, SignalEquals::Never),
             departure: stored(None),
             audio: signal_with(None, SignalEquals::Never),
@@ -197,6 +199,7 @@ impl Navigation {
     }
 
     fn set_route_with_preview(self, next: DetailRoute, preview: Option<strip::AudioPreview>) {
+        self.finish_opening();
         let start_audio = matches!(
             &next,
             DetailRoute::Open {
@@ -483,6 +486,18 @@ impl Navigation {
         self.replace_with_mode(target, LaunchMode::transfer(transfer));
     }
 
+    pub(in crate::features) fn follow_live_anchor(
+        self,
+        room: NonZeroU64,
+        uid: NonZeroU64,
+        grid_link: GridLink,
+    ) {
+        self.capture();
+        self.path
+            .with(|path| path.push(Previous::Reload(Target::Live(room), None)));
+        self.follow_target(Target::Creator(uid.into()), grid_link);
+    }
+
     pub(super) fn follow_article(
         self,
         location: article::Location,
@@ -557,7 +572,7 @@ impl Navigation {
     }
 }
 
-pub(super) type GridLink = Stored<Rc<dyn Fn(catalog::Browse, ReturnPath)>>;
+pub(in crate::features) type GridLink = Stored<Rc<dyn Fn(catalog::Browse, ReturnPath)>>;
 
 impl Details {
     pub(super) fn bind_departure(self) {

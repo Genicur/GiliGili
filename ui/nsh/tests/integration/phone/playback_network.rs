@@ -1,7 +1,7 @@
 use crate::common::*;
 use media_core::playback::Buffer;
 use nsh_core::{
-    Checked,
+    Checked, TextAlign,
     prelude::{Size, px},
 };
 use std::time::Duration;
@@ -33,6 +33,23 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     let live_duration = "id:settings-live-buffer-duration";
     let reset = "id:settings-reset-buffers";
 
+    let nodes = ui.screen().layout_nodes();
+    for id in [
+        "id:settings-audio-delay",
+        vod_size,
+        vod_duration,
+        live_size,
+        live_duration,
+    ] {
+        let value = ui.screen().id(&format!("{id}-value"))?;
+        let label = nodes
+            .iter()
+            .find(|node| node.parent == value)
+            .and_then(|node| node.text.as_ref())
+            .ok_or_else(|| format!("missing value for {id}"))?;
+        assert_eq!(label.text.align, TextAlign::Center, "{id}");
+    }
+
     assert_eq!(
         ui.screen().accessibility_state(volume)?.checked,
         Some(Checked::True)
@@ -40,11 +57,7 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     assert!(ui.screen().id("id:settings-volume-balance-help").is_ok());
     assert!(ui.screen().id("id:settings-pause-disconnect").is_err());
     ui.press(volume)?;
-    ui.wait_for("text:已保存")?;
-    assert_eq!(
-        ui.screen().accessibility_state(volume)?.checked,
-        Some(Checked::False)
-    );
+    wait_checked(&mut ui, volume, Checked::False)?;
     assert!(
         !mobile_client::load_preferences()
             .map_err(|_| "load volume")?
@@ -81,7 +94,6 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
     assert!(!landscape_picker.hidden && !landscape_picker.clipped);
 
     ui.press("id:setting-choice >> nth=2")?;
-    ui.wait_for("text:已保存")?;
     ui.wait_for(reset)?;
 
     for (id, option) in [
@@ -92,7 +104,7 @@ fn phone_playback_loudness_buffers_reset_search_and_rotation() -> Result<(), Str
         ui.press(id)?;
         ui.wait_for("id:settings-picker")?;
         ui.press(option)?;
-        ui.wait_for("text:已保存")?;
+        ui.wait_for_gone("id:settings-picker", Duration::from_secs(4))?;
     }
 
     let custom = mobile_client::load_preferences().map_err(|_| "load custom buffers")?;

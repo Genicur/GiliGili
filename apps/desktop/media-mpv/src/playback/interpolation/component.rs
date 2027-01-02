@@ -38,6 +38,10 @@ const PROGRAM: &str = if cfg!(windows) {
 pub(super) static REVISION: AtomicUsize = AtomicUsize::new(0);
 
 fn directory() -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    if let Some(dir) = crate::INTERPOLATION_DIRECTORY.get() {
+        return Ok(dir.clone());
+    }
     Ok(dirs::data_local_dir()
         .ok_or("找不到组件目录")?
         .join("giligili/interpolation"))

@@ -175,6 +175,11 @@ pub fn reset(current: &Preferences) -> Preferences {
     }
 }
 
+pub trait ServerStore {
+    fn load(&self) -> Result<WebDavPrefs, RequestError>;
+    fn save(&self, prefs: &WebDavPrefs) -> Result<(), RequestError>;
+}
+
 pub fn server(address: &str, username: &str, password: &str) -> Result<WebDavPrefs, &'static str> {
     let url = url::Url::parse(address.trim()).map_err(|_| WebDavPrefs::INVALID_ADDRESS)?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -208,6 +213,27 @@ pub enum Operation {
 }
 
 impl Client {
+    pub fn stores_webdav(&self) -> bool {
+        self.store.webdav().is_some()
+    }
+
+    pub async fn load_webdav(&self) -> Result<WebDavPrefs, RequestError> {
+        let store = self.store.clone();
+        self.write(move |_| store.webdav().ok_or_else(crate::failure)?.load())
+            .await
+    }
+
+    pub fn save_webdav(
+        &self,
+        prefs: WebDavPrefs,
+    ) -> impl Future<Output = Result<WebDavPrefs, RequestError>> + use<> {
+        let store = self.store.clone();
+        self.enqueue_write(move |_| {
+            store.webdav().ok_or_else(crate::failure)?.save(&prefs)?;
+            Ok(prefs)
+        })
+    }
+
     pub async fn webdav(
         &self,
         operation: Operation,

@@ -16,11 +16,9 @@ use ui_kit::ui::{
     rem,
 };
 
-use super::{
-    SeekTimestamp,
-    format::{emote_parts, Fragment, InlineAction, InlineIcon},
-    render::highlights,
-};
+use ui_model::comments::{Fragment, InlineAction, InlineIcon, emote_parts};
+
+use super::{SeekTimestamp, render::highlights};
 
 const PADDING: Rems = rem(1.);
 const LARGE_EMOTE_PADDING: Rems = rem(2.);
@@ -70,7 +68,7 @@ impl Message {
         Self::from_fragments(emote_parts(message, emotes), rem_size)
     }
 
-    pub fn preview(message: &str, emotes: &BTreeMap<String, Emote>, rem_size: Pixels) -> Self {
+    pub(super) fn preview(message: &str, emotes: &BTreeMap<String, Emote>, rem_size: Pixels) -> Self {
         Self::from_fragments_sized(emote_parts(message, emotes), rem_size, true)
     }
 
@@ -419,7 +417,7 @@ mod tests {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let emotes = BTreeMap::new();
             let body =
-                crate::format::comment_body(self.text, &emotes, &self.mentions, &self.links, false);
+                ui_model::comments::comment_body(self.text, &emotes, &self.mentions, &self.links, false);
             let message = Message::from_fragments(body.fragments, window.rem_size());
             div()
                 .flex()
@@ -640,5 +638,67 @@ mod exceeds_tests {
             let multiple = Message::new(&exact_multiple, &emotes, rem_size);
             assert!(multiple.may_exceed_lines(exact_width, 2));
         });
+    }
+
+    #[test]
+    fn message_from_fragments_places_inline_objects_and_preserves_action_ranges() {
+        use std::{borrow::Cow, num::NonZeroU64};
+        use ui_kit::ui::{BASE_REM_SIZE, INLINE_OBJECT};
+        use url::Url;
+
+        let emote = Emote {
+            token: "[Love]".into(),
+            label: "Love".into(),
+            url: "https://i0.hdslb.com/emote.png".into(),
+            size: EmoteSize::Large,
+        };
+        let web = Url::parse("https://example.org/page").unwrap();
+        let search = Url::parse("https://search.bilibili.com/all?keyword=Rust").unwrap();
+        let mention = NonZeroU64::new(42).unwrap();
+        let fragments = vec![
+            Fragment::Text("前缀 "),
+            Fragment::Emote(&emote),
+            Fragment::Text(" "),
+            Fragment::Link {
+                label: Cow::Borrowed("https://example.org/page"),
+                icon: Some(InlineIcon::Link),
+                action: InlineAction::Open(web.clone()),
+            },
+            Fragment::Text(" "),
+            Fragment::Link {
+                label: Cow::Borrowed("关键词"),
+                icon: Some(InlineIcon::Search),
+                action: InlineAction::Open(search.clone()),
+            },
+            Fragment::Text(" "),
+            Fragment::Link {
+                label: Cow::Borrowed("@Alice"),
+                icon: None,
+                action: InlineAction::Mention(mention),
+            },
+            Fragment::Text(" "),
+            Fragment::Link {
+                label: Cow::Borrowed("1:20"),
+                icon: None,
+                action: InlineAction::Seek(80),
+            },
+        ];
+        let rendered = Message::from_fragments(fragments, BASE_REM_SIZE);
+        assert_eq!(
+            rendered.text().as_ref(),
+            format!(
+                "前缀 {INLINE_OBJECT} {INLINE_OBJECT}https://example.org/page 关键词{INLINE_OBJECT} @Alice 1:20"
+            )
+        );
+        assert!(rendered.has_images());
+        assert_eq!(
+            rendered.actions().collect::<Vec<_>>(),
+            [
+                ("https://example.org/page", &InlineAction::Open(web)),
+                ("关键词", &InlineAction::Open(search)),
+                ("@Alice", &InlineAction::Mention(mention)),
+                ("1:20", &InlineAction::Seek(80)),
+            ]
+        );
     }
 }

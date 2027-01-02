@@ -104,7 +104,6 @@ fn refresh(change: Option<bool>, cx: &mut App) {
         let result = cx
             .background_executor()
             .spawn(async move {
-                #[cfg(unix)]
                 if !shortcut::available() {
                     return Ok(None);
                 }

@@ -20,13 +20,15 @@ use tempfile::NamedTempFile;
 
 use crate::paths::data_dir;
 
-use super::{LocalFiles, Queue, default_path};
+use super::{LocalFiles, Queue, default_path, mp4};
 
 const DANMAKU_FILE: &str = "danmaku.pb";
 const INFO_FILE: &str = "info.json";
 const COVER_FILE: &str = "cover.img";
 const TRANSFER: &str = "transfer.json";
 const MEDIA: &str = "media.json";
+const MERGING: &str = "merged.mp4.part";
+const MERGED: &str = "merged";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Piece {
@@ -77,6 +79,64 @@ impl Files {
             .filter_map(|track| track.size)
             .fold(0, u64::saturating_add)
     }
+
+    fn publish(
+        &self,
+        directory: &Path,
+        info: &mut Metadata,
+        cancelled: &AtomicBool,
+    ) -> Result<(), String> {
+        let journal = directory.join(TRANSFER);
+        let manifest = directory.join(MEDIA);
+        let metadata = directory.join(INFO_FILE);
+        write_json(&metadata, info).map_err(io_error)?;
+        if self.video.len() != 1 || self.audio.is_none() {
+            return fs::rename(journal, manifest).map_err(io_error);
+        }
+        match self.merge(directory, cancelled) {
+            Ok(()) => clean_sources(directory),
+            Err(_) if cancelled.load(Ordering::Relaxed) => return Err("下载已停止。".into()),
+            Err(error) => {
+                fs::rename(journal, manifest).map_err(io_error)?;
+                crate::error_log::record("离线音视频合并失败", &error.to_string());
+                info.warnings
+                    .push("音视频合并失败，已保留分开的文件，可正常离线播放。".into());
+                if let Err(error) = write_json(&metadata, info) {
+                    crate::error_log::record("写入离线合并提示失败", &error.to_string());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn merge(&self, directory: &Path, cancelled: &AtomicBool) -> Result<(), mp4_track::Error> {
+        let video = video_path(directory, 0);
+        let output = tempfile::Builder::new()
+            .prefix(MERGING)
+            .rand_bytes(0)
+            .tempfile_in(directory)?;
+        mp4::merge(&video, &audio_path(directory), output.as_file(), cancelled)?;
+        output.as_file().sync_all()?;
+        let merged = Files {
+            video: vec![Piece {
+                identity: MERGED.into(),
+                size: Some(output.as_file().metadata()?.len()),
+                etag: None,
+                duration_ms: self.duration_ms,
+            }],
+            audio: None,
+            duration_ms: self.duration_ms,
+        };
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+        }
+        write_json(&directory.join(MEDIA), &merged)?;
+        if let Err(error) = output.persist(video) {
+            fs::remove_file(directory.join(MEDIA)).or_else(missing)?;
+            return Err(error.error.into());
+        }
+        Ok(())
+    }
 }
 
 fn video_path(directory: &Path, index: usize) -> PathBuf {
@@ -94,7 +154,35 @@ fn size(path: &Path) -> u64 {
         .map_or(0, |info| info.len())
 }
 
-pub(super) fn completed(directory: &Path, kind: Kind) -> io::Result<Option<Files>> {
+fn clean_sources(directory: &Path) {
+    for path in [audio_path(directory), directory.join(TRANSFER)] {
+        if let Err(error) = fs::remove_file(path).or_else(missing) {
+            crate::error_log::record("清理离线音视频源文件失败", &error.to_string());
+        }
+    }
+}
+
+pub(super) fn recover(directory: &Path, kind: Kind) -> io::Result<Option<Files>> {
+    if kind == Kind::Video && directory.join(TRANSFER).try_exists()? {
+        let pending = directory.join(MERGING);
+        if pending.try_exists()? {
+            fs::remove_file(directory.join(MEDIA)).or_else(missing)?;
+            fs::remove_file(pending)?;
+            return Ok(None);
+        }
+        let files = completed(directory, kind)?;
+        if files.as_ref().is_some_and(|files| {
+            matches!(files.video.as_slice(), [video] if video.identity == MERGED)
+                && files.audio.is_none()
+        }) {
+            clean_sources(directory);
+        }
+        return Ok(files);
+    }
+    completed(directory, kind)
+}
+
+fn completed(directory: &Path, kind: Kind) -> io::Result<Option<Files>> {
     check_completed(directory, kind, true)
 }
 
@@ -391,8 +479,7 @@ impl OfflineFiles for LocalFiles {
             }
         }
         transport.check()?;
-        write_json(&directory.join(INFO_FILE), &info).map_err(io_error)?;
-        fs::rename(&journal, directory.join(MEDIA)).map_err(io_error)?;
+        files.publish(&directory, &mut info, cancelled)?;
         Ok(files.duration_ms)
     }
 
@@ -691,4 +778,172 @@ fn write_atomic(
     file.as_file().sync_all()?;
     file.persist(path).map_err(|error| error.error)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mp4_track::{Codec, FourCc, Mp4Reader, Mp4Writer, SampleInput, TrackConfig, TrackKind};
+
+    fn track(path: &Path, kind: TrackKind, timescale: u32, data: &[u8]) -> Piece {
+        let mut writer = Mp4Writer::new(File::create(path).unwrap(), Default::default()).unwrap();
+        let id = writer
+            .add_track(TrackConfig {
+                kind,
+                timescale,
+                language: "und".into(),
+                handler_name: String::new(),
+                codec: Codec::Other { entry: FourCc(*b"test"), raw: vec![0; 8] },
+                width: 0.,
+                height: 0.,
+                edit_list: Vec::new(),
+            })
+            .unwrap();
+        for byte in data {
+            writer
+                .write_sample(
+                    id,
+                    &SampleInput {
+                        data: std::slice::from_ref(byte),
+                        duration: 1,
+                        cts_offset: 0,
+                        is_sync: true,
+                    },
+                )
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        Piece {
+            identity: format!("{kind:?}"),
+            size: Some(size(path)),
+            etag: None,
+            duration_ms: 1000,
+        }
+    }
+
+    fn downloaded(dir: &Path) -> Files {
+        let files = Files {
+            video: vec![track(&video_path(dir, 0), TrackKind::Video, 2, b"xy")],
+            audio: Some(track(&audio_path(dir), TrackKind::Audio, 4, b"abcd")),
+            duration_ms: 1000,
+        };
+        write_json(&dir.join(TRANSFER), &files).unwrap();
+        files
+    }
+
+    #[test]
+    fn cancelled_merge_can_resume_and_publish_both_tracks_in_one_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let files = downloaded(dir);
+        let mut info = Metadata::default();
+        assert!(files.publish(dir, &mut info, &AtomicBool::new(true)).is_err());
+        assert!(dir.join(TRANSFER).exists());
+        assert!(!dir.join(MERGING).exists());
+        assert!(!dir.join(MEDIA).exists());
+        assert_eq!(progress(dir).unwrap().bytes, files.total_bytes());
+
+        files.publish(dir, &mut info, &AtomicBool::new(false)).unwrap();
+        assert!(!dir.join(TRANSFER).exists());
+        assert!(!audio_path(dir).exists());
+        let video = video_path(dir, 0);
+        let saved = completed(dir, Kind::Video).unwrap().unwrap();
+        assert!(saved.audio.is_none());
+        assert_eq!(saved.total_bytes(), size(&video));
+        assert_eq!(progress(dir).unwrap().bytes, saved.total_bytes());
+        let mut reader = Mp4Reader::open(File::open(video).unwrap()).unwrap();
+        assert_eq!(reader.tracks().len(), 2);
+        for (track, expected) in reader.tracks().to_vec().iter().zip([&b"xy"[..], b"abcd"]) {
+            let mut bytes = Vec::new();
+            for index in 0..track.sample_count {
+                bytes.extend(reader.read_sample(track.id, index).unwrap().data);
+            }
+            assert_eq!(bytes, expected);
+            assert_eq!(track.duration, u64::from(track.timescale));
+        }
+    }
+
+    #[test]
+    fn moving_the_queue_relocates_merged_media_but_keeps_external_downloads() {
+        use crate::offline::batch_tests::sample_episode;
+        use app_core::{accounts::Identity, offline::State};
+
+        let temp = tempfile::tempdir().unwrap();
+        let original = temp.path().join("original");
+        let moved = temp.path().join("新位置");
+        let external = temp.path().join("external");
+        fs::create_dir(&original).unwrap();
+        let mut queue = Queue::open(&original).unwrap();
+        let options = Options::Video { video: 16, audio: Some(80), play_info: false };
+        for (id, root) in [(1, default_path(&original)), (2, external)] {
+            queue
+                .enqueue(vec![sample_episode(id)], options, Identity::Guest, &root)
+                .unwrap();
+        }
+        let old = queue.entries()[0].directory();
+        let custom = queue.entries()[1].directory();
+        fs::create_dir_all(&old).unwrap();
+        downloaded(&old)
+            .publish(&old, &mut Metadata::default(), &AtomicBool::new(false))
+            .unwrap();
+        drop(queue);
+
+        fs::rename(&original, &moved).unwrap();
+        fs::create_dir_all(&old).unwrap();
+        let queue = Queue::open(&moved).unwrap();
+        let entry = &queue.entries()[0];
+        assert_eq!(entry.state, State::Complete);
+        let local = entry.directory();
+        assert!(local.starts_with(default_path(&moved)));
+        let media = LocalFiles.media(entry).unwrap();
+        assert!(matches!(media.tracks, LocalTracks::Video { parts, audio: None }
+            if parts == [(video_path(&local, 0), 1000)]));
+        assert_eq!(queue.entries()[1].directory(), custom);
+        drop(queue);
+
+        assert!(Queue::reset_downloads(&moved).unwrap().error.is_none());
+        assert!(!local.exists());
+        assert!(old.exists());
+    }
+
+    #[test]
+    fn recovery_distinguishes_interrupted_merge_from_pending_cleanup() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let files = downloaded(dir);
+        fs::write(dir.join(MERGING), b"unfinished").unwrap();
+        fs::copy(dir.join(TRANSFER), dir.join(MEDIA)).unwrap();
+        assert!(recover(dir, Kind::Video).unwrap().is_none());
+        assert!(!dir.join(MERGING).exists());
+        assert!(!dir.join(MEDIA).exists());
+        assert_eq!(progress(dir).unwrap().bytes, files.total_bytes());
+
+        files.merge(dir, &AtomicBool::new(false)).unwrap();
+        let saved = recover(dir, Kind::Video).unwrap().unwrap();
+        assert!(saved.audio.is_none());
+        assert!(!dir.join(TRANSFER).exists());
+        assert!(!audio_path(dir).exists());
+    }
+
+    #[test]
+    fn incompatible_track_keeps_the_original_files_playable() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut files = downloaded(dir);
+        let video = video_path(dir, 0);
+        let audio = audio_path(dir);
+        fs::write(&audio, b"other format").unwrap();
+        files.audio.as_mut().unwrap().size = Some(size(&audio));
+        write_json(&dir.join(TRANSFER), &files).unwrap();
+        let original = fs::read(&video).unwrap();
+        files
+            .publish(dir, &mut Metadata::default(), &AtomicBool::new(false))
+            .unwrap();
+        let saved = completed(dir, Kind::Video).unwrap().unwrap();
+        assert!(saved.audio.is_some());
+        assert_eq!(fs::read(video).unwrap(), original);
+        assert_eq!(fs::read(audio).unwrap(), b"other format");
+        let info: Metadata = read_json(&dir.join(INFO_FILE)).unwrap().unwrap();
+        assert_eq!(info.warnings.len(), 1);
+    }
 }

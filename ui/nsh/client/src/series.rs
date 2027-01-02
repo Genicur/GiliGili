@@ -303,18 +303,6 @@ pub fn set_follow_status(
     Ok(())
 }
 
-fn pgc_reader(app: &Application) -> Option<NonZeroU64> {
-    match app
-        .accounts()
-        .ok()?
-        .selected(Purpose::Recommendations)
-        .ok()?
-    {
-        Identity::Saved(uid) => Some(uid),
-        Identity::Guest => None,
-    }
-}
-
 pub fn index_filters(
     app: &Application,
     category: IndexCategory,
@@ -327,7 +315,7 @@ pub fn index_filters_with_mode(
     category: IndexCategory,
     mode: SnapshotLoad,
 ) -> Result<(IndexFilters, bool), RequestError> {
-    let uid = pgc_reader(app);
+    let uid = crate::recommendations_reader(app);
     let snapshot = snapshots::index_filters(category).for_reader(uid);
     let revision = app.snapshots().revision();
     let (cached, refresh) = mode.plan(|| snapshot.read(app.snapshots()));
@@ -338,7 +326,7 @@ pub fn index_filters_with_mode(
     let filters = app
         .season_directory()
         .pgc_index_filters(category, cookie.as_ref())?;
-    if pgc_reader(app) == uid {
+    if crate::recommendations_reader(app) == uid {
         snapshot.write_at(app.snapshots(), revision, &filters);
     }
     Ok((filters, false))
@@ -361,7 +349,9 @@ pub fn index_page_with_mode(
     mode: SnapshotLoad,
 ) -> Result<(Page, bool), RequestError> {
     let cacheable = number == NonZeroU32::MIN && filters.is_default();
-    let uid = cacheable.then(|| pgc_reader(app)).flatten();
+    let uid = cacheable
+        .then(|| crate::recommendations_reader(app))
+        .flatten();
     let snapshot = snapshots::index_page(category).for_reader(uid);
     let revision = app.snapshots().revision();
     if cacheable {
@@ -378,7 +368,7 @@ pub fn index_page_with_mode(
     let raw = app
         .season_directory()
         .pgc_index_page(category, filters, number, cookie.as_ref())?;
-    if cacheable && pgc_reader(app) == uid {
+    if cacheable && crate::recommendations_reader(app) == uid {
         snapshot.write_at(
             app.snapshots(),
             revision,

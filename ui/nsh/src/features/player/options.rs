@@ -5,6 +5,12 @@ use app_core::streams::AudioTranslation;
 use media_core::playback::SuperResolution;
 use nsh_client::preferences::SuperResolutionMode;
 
+#[derive(Clone, Copy)]
+enum RouteTrack {
+    Video,
+    Audio,
+}
+
 impl Player {
     pub(super) fn active_super_resolution_mode(self) -> SuperResolutionMode {
         if !self.shell.caps.super_resolution {
@@ -82,29 +88,40 @@ impl Player {
     }
 
     pub(super) fn video_route_labels(self) -> Vec<String> {
-        self.with_catalog(|c| {
-            let Some(playback) = c else {
-                return vec![];
-            };
-            let mut rows = vec!["自动选择".to_owned()];
-            rows.extend(playback.video_routes().into_iter().map(|host| {
-                if app_core::streams::is_pcdn_host(&host) {
-                    format!("{host}  ·  PCDN")
-                } else {
-                    host
-                }
-            }));
-            rows
-        })
+        self.route_labels(RouteTrack::Video)
     }
 
     pub(super) fn audio_route_labels(self) -> Vec<String> {
+        self.route_labels(RouteTrack::Audio)
+    }
+
+    pub(super) fn video_route_index(self) -> usize {
+        self.route_index(RouteTrack::Video)
+    }
+
+    pub(super) fn audio_route_index(self) -> usize {
+        self.route_index(RouteTrack::Audio)
+    }
+
+    pub(super) fn choose_video_route(self, index: usize) {
+        self.choose_route(RouteTrack::Video, index);
+    }
+
+    pub(super) fn choose_audio_route(self, index: usize) {
+        self.choose_route(RouteTrack::Audio, index);
+    }
+
+    fn route_labels(self, track: RouteTrack) -> Vec<String> {
         self.with_catalog(|c| {
             let Some(playback) = c else {
                 return vec![];
             };
+            let routes = match track {
+                RouteTrack::Video => playback.video_routes(),
+                RouteTrack::Audio => playback.audio_routes(),
+            };
             let mut rows = vec!["自动选择".to_owned()];
-            rows.extend(playback.audio_routes().into_iter().map(|host| {
+            rows.extend(routes.into_iter().map(|host| {
                 if app_core::streams::is_pcdn_host(&host) {
                     format!("{host}  ·  PCDN")
                 } else {
@@ -115,41 +132,40 @@ impl Player {
         })
     }
 
-    pub(super) fn video_route_index(self) -> usize {
+    fn route_index(self, track: RouteTrack) -> usize {
         self.with_catalog(|c| {
             let Some(playback) = c else { return 0 };
-            let Some(current) = playback.video_route() else {
+            let (current, routes) = match track {
+                RouteTrack::Video => (playback.video_route(), playback.video_routes()),
+                RouteTrack::Audio => (playback.audio_route(), playback.audio_routes()),
+            };
+            let Some(current) = current else {
                 return 0;
             };
-            playback
-                .video_routes()
+            routes
                 .iter()
                 .position(|host| host == current)
                 .map_or(0, |i| i + 1)
         })
     }
 
-    pub(super) fn audio_route_index(self) -> usize {
-        self.with_catalog(|c| {
-            let Some(playback) = c else { return 0 };
-            let Some(current) = playback.audio_route() else {
-                return 0;
-            };
-            playback
-                .audio_routes()
-                .iter()
-                .position(|host| host == current)
-                .map_or(0, |i| i + 1)
-        })
-    }
-
-    pub(super) fn choose_video_route(self, index: usize) {
+    fn choose_route(self, track: RouteTrack, index: usize) {
+        let kind = match track {
+            RouteTrack::Video => "视频线路",
+            RouteTrack::Audio => "音频线路",
+        };
         let host = if index == 0 {
             None
         } else {
-            let Some(host) = self.with_catalog(|c| c?.video_routes().into_iter().nth(index - 1))
-            else {
-                self.message("视频线路已失效");
+            let Some(host) = self.with_catalog(|c| {
+                let playback = c?;
+                let routes = match track {
+                    RouteTrack::Video => playback.video_routes(),
+                    RouteTrack::Audio => playback.audio_routes(),
+                };
+                routes.into_iter().nth(index - 1)
+            }) else {
+                self.message(format!("{kind}已失效"));
                 return;
             };
             Some(host)
@@ -163,43 +179,14 @@ impl Player {
             let Some(playback) = c else {
                 return Err(RequestError::Unavailable("播放轨道已经失效。".into()));
             };
-            playback.set_video_route(host, position)
-        });
-        match result {
-            Ok(Some(source)) => {
-                self.message(format!("视频线路：{label}"));
-                self.present(source, playing);
+            match track {
+                RouteTrack::Video => playback.set_video_route(host, position),
+                RouteTrack::Audio => playback.set_audio_route(host, position),
             }
-            Ok(None) => {}
-            Err(error) => self.message(describe(&error)),
-        }
-    }
-
-    pub(super) fn choose_audio_route(self, index: usize) {
-        let host = if index == 0 {
-            None
-        } else {
-            let Some(host) = self.with_catalog(|c| c?.audio_routes().into_iter().nth(index - 1))
-            else {
-                self.message("音频线路已失效");
-                return;
-            };
-            Some(host)
-        };
-        let position = Duration::from_millis(self.position());
-        let playing = self
-            .session
-            .with_untracked(|state| state.is_requested() || state.is_playing());
-        let label = host.clone().unwrap_or_else(|| "自动".to_owned());
-        let result = self.with_catalog_mut(|c| {
-            let Some(playback) = c else {
-                return Err(RequestError::Unavailable("播放轨道已经失效。".into()));
-            };
-            playback.set_audio_route(host, position)
         });
         match result {
             Ok(Some(source)) => {
-                self.message(format!("音频线路：{label}"));
+                self.message(format!("{kind}：{label}"));
                 self.present(source, playing);
             }
             Ok(None) => {}

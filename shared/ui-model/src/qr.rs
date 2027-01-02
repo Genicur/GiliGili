@@ -3,7 +3,7 @@ use qrcode::{Color, QrCode};
 use rqrr::PreparedImage;
 
 const MAX_QR_TEXT_BYTES: usize = 4096;
-const MAX_DECODE_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+pub const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_DECODE_SIDE: u32 = 2048;
 
 pub enum Size {
@@ -45,7 +45,7 @@ pub fn render(text: &str, size: Size) -> Option<Image> {
     Some(Image { side: side as u32, rgba })
 }
 
-pub fn decode_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
+fn decode_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
     if width == 0 || height == 0 || width > 8192 || height > 8192 {
         return None;
     }
@@ -71,10 +71,10 @@ pub fn decode_luma(width: usize, height: usize, luma: &[u8]) -> Option<String> {
 }
 
 pub fn decode_image_bytes(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || bytes.len() > MAX_DECODE_IMAGE_BYTES {
+    if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
-    let decoded = image::load_from_memory(bytes).ok()?;
+    let decoded = crate::export::decode_bounded_local_image(bytes).ok()?;
     let scaled = if decoded.width() > MAX_DECODE_SIDE || decoded.height() > MAX_DECODE_SIDE {
         decoded.resize(MAX_DECODE_SIDE, MAX_DECODE_SIDE, FilterType::Triangle)
     } else {
@@ -125,5 +125,41 @@ mod tests {
             rgba.write_to(&mut png, image::ImageFormat::Png).unwrap();
             assert_eq!(decode_image_bytes(png.get_ref()).as_deref(), Some(text));
         }
+    }
+
+    #[test]
+    fn decode_image_bytes_rejects_oversized_png_and_disallowed_formats() {
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&4097u32.to_be_bytes());
+        ihdr.extend_from_slice(&4097u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let chunk = |kind: &[u8; 4], payload: &[u8]| {
+            let mut out = Vec::with_capacity(12 + payload.len());
+            out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(payload);
+            let mut crc = 0xffff_ffff_u32;
+            for &byte in kind.iter().chain(payload.iter()) {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    let mask = (crc & 1).wrapping_neg();
+                    crc = (crc >> 1) ^ (0xedb8_8320 & mask);
+                }
+            }
+            out.extend_from_slice(&(!crc).to_be_bytes());
+            out
+        };
+        let mut oversized_png = vec![137, 80, 78, 71, 13, 10, 26, 10];
+        oversized_png.extend_from_slice(&chunk(b"IHDR", &ihdr));
+        oversized_png.extend_from_slice(&chunk(b"IDAT", &[0]));
+        oversized_png.extend_from_slice(&chunk(b"IEND", &[]));
+
+        let ico_header = [0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = [0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+
+        assert!(decode_image_bytes(&oversized_png).is_none());
+        assert!(decode_image_bytes(&ico_header).is_none());
+        assert!(decode_image_bytes(&exr_header).is_none());
+        assert!(decode_image_bytes(&[]).is_none());
     }
 }

@@ -307,6 +307,7 @@ mod tests {
             title: String::new(),
             streamer_id: None,
             streamer: None,
+            streamer_avatar: None,
             area: None,
             cover: Some("cover".into()),
             first_frame: Some("snapshot".into()),

@@ -1,7 +1,8 @@
-use nsh_core::{ResizeMode, element::ImageSrc};
+use nsh_client::playback::Choice;
+use nsh_core::{ResizeMode, canvas::CanvasGradient, element::ImageSrc, geometry::percentage};
+use ui_model::design::spectrum::{Style, Waveform};
 
 use super::*;
-use nsh_client::playback::Choice;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Item {
@@ -12,7 +13,67 @@ pub(super) enum Item {
     TranslationMenu,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Meter {
+    id: i64,
+    level: f32,
+    wave: Waveform,
+}
+
+impl Meter {
+    fn paint(&self, width: f32, height: f32, style: Style) -> Painter {
+        let mut painter = Painter::new();
+        for bar in self.wave.bars(width, height, style) {
+            let top = point(px(bar.left), px(height - bar.height));
+            let bottom = point(px(bar.left), px(height));
+            let fill = CanvasGradient::linear(top, bottom)
+                .add_color_stop(percentage(0.), rgb(bar.tip_color).alpha(bar.tip))
+                .add_color_stop(percentage(1.), rgb(bar.base_color).alpha(style.base));
+            painter = painter
+                .fill_style(fill)
+                .begin_path()
+                .round_rect_corners(
+                    Bounds {
+                        origin: top,
+                        size: Size {
+                            width: px(bar.width),
+                            height: px(bar.height),
+                        },
+                    },
+                    Corners {
+                        top_left: px(bar.radius),
+                        top_right: px(bar.radius),
+                        ..Default::default()
+                    },
+                )
+                .fill();
+        }
+        painter
+    }
+}
+
 impl Player {
+    pub(super) fn receive_level(self, data: &Value) {
+        let Some(target) = self.waveform.get() else {
+            return;
+        };
+        let mut meter = target.get_untracked();
+        if data["id"].as_i64() != Some(meter.id) || self.session_id() != Some(meter.id) {
+            return;
+        }
+        let level = if let Some(level) = data["level"].as_f64() {
+            level as f32
+        } else if let Some(rms) = data["rms"].as_f64().filter(|v| *v >= 0.) {
+            media_core::playback::smooth_audio_level(meter.level, 20. * (rms as f32).log10())
+        } else {
+            return;
+        };
+        if meter.wave.push(level) {
+            meter.level = level;
+            target.set(meter);
+        }
+    }
+
     pub(super) fn bind_background_playback(self, background: Memo<bool>) {
         let enabled = computed(move || self.audio_only() || background.get());
         let start = computed(move || {
@@ -52,6 +113,68 @@ impl Player {
             return;
         }
         self.key(key);
+    }
+
+    pub(in crate::features) fn audio_waveform(self) -> View {
+        let listening = computed(move || {
+            if reduce_motion()
+                || lifecycle() == Lifecycle::Background
+                || self.silent()
+                || self.credits.muted.get()
+                || !self.audio_only()
+            {
+                return None;
+            }
+            self.with_native(|s| s.filter(|s| s.playing_in_foreground()).map(|s| s.id))
+        });
+        let style = computed(|| {
+            let accent = ACCENT.rgba();
+            let color = Hsla::from(accent);
+            Style::new(tokens::is_dark(), u32::from(accent) >> 8, |degrees| {
+                u32::from(Rgba::from(Hsla {
+                    h: (color.h - degrees / 360.).rem_euclid(1.),
+                    ..color
+                })) >> 8
+            })
+        });
+        let width = signal(0.);
+        let height = computed(move || {
+            if self.shell.ui_ctx.get().is_phone() {
+                18.
+            } else {
+                20.
+            }
+        });
+        view()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .pointer_events(PointerEvents::None)
+            .h(move || px(height.get()))
+            .on_layout(move |b: &Bounds<Points>| width.set(b.size.width.0))
+            .child(dynamic(move || {
+                let id = listening.get()?;
+                let target = signal(Meter {
+                    id,
+                    ..Default::default()
+                });
+                self.waveform.replace(Some(target));
+                self.video.command("audioMeter", json!(id));
+                cleanup(move || {
+                    self.waveform.try_with(|active| {
+                        if *active == Some(target) {
+                            *active = None;
+                            self.video.command("stopAudioMeter", json!(id));
+                        }
+                    });
+                });
+                Some(
+                    canvas(move || target.get().paint(width.get(), height.get(), style.get()))
+                        .size_full()
+                        .test_id("audio-waveform"),
+                )
+            }))
     }
 
     pub(in crate::features) fn audio_controls(self) -> impl IntoElement {

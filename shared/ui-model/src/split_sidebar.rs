@@ -105,6 +105,7 @@ impl SplitSidebar {
         Some(self)
     }
 
+    #[cfg(test)]
     pub fn split(&mut self, tabs: &[Tab]) {
         self.bottom = Self::complement(self.top, tabs);
     }

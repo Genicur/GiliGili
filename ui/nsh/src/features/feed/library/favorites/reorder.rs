@@ -143,6 +143,122 @@ fn dismiss_reorder(b: Browser, busy: Signal<bool>) -> impl Fn() + Copy {
     close
 }
 
+fn reorder_header(
+    ctx: Memo<UiContext>,
+    hint: &'static str,
+    busy: Signal<bool>,
+    error: Signal<String>,
+    can_save: impl Fn() -> bool + Copy + 'static,
+    close: impl Fn() + Copy + 'static,
+    save: impl Fn() + Copy + 'static,
+) -> View {
+    view()
+        .flex_none()
+        .gap(px(8.))
+        .px(px(16.))
+        .py(px(10.))
+        .border_b_1()
+        .border_color(tokens::hairline)
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .child(label(hint, 13., tokens::MUTED).flex_1().min_w_0())
+                .child(
+                    controls::pill_button(ctx, None, "取消", || false, || false, close)
+                        .test_id("favorite-reorder-cancel")
+                        .disabled(busy),
+                )
+                .child(
+                    controls::button(
+                        ctx,
+                        None,
+                        move || {
+                            if busy.get() {
+                                "正在保存…"
+                            } else {
+                                "保存"
+                            }
+                        },
+                        ButtonVariant::Primary,
+                        || false,
+                        || false,
+                        can_save,
+                        save,
+                    )
+                    .test_id("favorite-reorder-save"),
+                ),
+        )
+        .child(when(
+            move || !error.with(String::is_empty),
+            move || {
+                text(move || error.get())
+                    .test_id("favorite-reorder-error")
+                    .text_size(px(13.))
+                    .text_color(tokens::status::DANGER)
+            },
+        ))
+}
+
+fn reorder_list<T: OrderItem + 'static>(
+    ctx: Memo<UiContext>,
+    test_id: &'static str,
+    order: Stored<OrderList<T>>,
+    rev: Signal<u64>,
+    busy: Signal<bool>,
+    error: Signal<String>,
+    describe: fn(&T) -> (String, String),
+) -> impl IntoElement {
+    list(
+        move || {
+            rev.get();
+            order.with(|o| o.items.len())
+        },
+        move |at| {
+            view().w_full().child(dynamic(move || {
+                rev.get();
+                let index = at.index();
+                let is_busy = busy.get();
+                let (title, subtitle, movable, can_up, can_down) = order.with(|o| {
+                    let item = o.items.get(index)?;
+                    let (title, subtitle) = describe(item);
+                    Some((
+                        title,
+                        subtitle,
+                        item.movable(),
+                        o.can_move(index, Move::Up),
+                        o.can_move(index, Move::Down),
+                    ))
+                })?;
+                let move_item = move |dir: Move| {
+                    if !busy.get_untracked() && order.with(|o| o.apply(index, dir)).is_some() {
+                        error.set(String::new());
+                        rev.update(|n| *n += 1);
+                    }
+                };
+                Some(reorder_row(
+                    ctx,
+                    index,
+                    title,
+                    subtitle,
+                    movable,
+                    can_up,
+                    can_down,
+                    is_busy,
+                    move || move_item(Move::Top),
+                    move || move_item(Move::Up),
+                    move || move_item(Move::Down),
+                    move || move_item(Move::Bottom),
+                ))
+            }))
+        },
+    )
+    .test_id(test_id)
+    .flex_1()
+    .estimated_item_size(move || px(if ctx.get().is_phone() { 88. } else { 56. }))
+}
+
 impl Directory {
     pub(super) fn can_sort_folders(self) -> bool {
         self.data
@@ -203,107 +319,28 @@ impl Directory {
             });
         };
 
-        let header = view()
-            .flex_none()
-            .gap(px(8.))
-            .px(px(16.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(tokens::hairline)
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        label("默认收藏夹固定在首位，调整后点击保存", 13., tokens::MUTED)
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(
-                        controls::pill_button(ctx, None, "取消", || false, || false, close)
-                            .test_id("favorite-reorder-cancel")
-                            .disabled(busy),
-                    )
-                    .child(
-                        controls::button(
-                            ctx,
-                            None,
-                            move || {
-                                if busy.get() {
-                                    "正在保存…"
-                                } else {
-                                    "保存"
-                                }
-                            },
-                            ButtonVariant::Primary,
-                            || false,
-                            || false,
-                            move || {
-                                rev.get();
-                                !busy.get() && uid.is_some() && order.with(|o| o.is_dirty())
-                            },
-                            save,
-                        )
-                        .test_id("favorite-reorder-save"),
-                    ),
-            )
-            .child(when(
-                move || !error.with(String::is_empty),
-                move || {
-                    text(move || error.get())
-                        .test_id("favorite-reorder-error")
-                        .text_size(px(13.))
-                        .text_color(tokens::status::DANGER)
-                },
-            ));
-
-        let rows = list(
+        let header = reorder_header(
+            ctx,
+            "默认收藏夹固定在首位，调整后点击保存",
+            busy,
+            error,
             move || {
                 rev.get();
-                order.with(|o| o.items.len())
+                !busy.get() && uid.is_some() && order.with(|o| o.is_dirty())
             },
-            move |at| {
-                view().w_full().child(dynamic(move || {
-                    rev.get();
-                    let index = at.index();
-                    let is_busy = busy.get();
-                    let (title, subtitle, movable, can_up, can_down) = order.with(|o| {
-                        let item = o.items.get(index)?;
-                        Some((
-                            item.title.clone(),
-                            format!("{} 个视频", item.media_count),
-                            item.movable(),
-                            o.can_move(index, Move::Up),
-                            o.can_move(index, Move::Down),
-                        ))
-                    })?;
-                    let move_item = move |dir: Move| {
-                        if !busy.get_untracked() && order.with(|o| o.apply(index, dir)).is_some() {
-                            error.set(String::new());
-                            rev.update(|n| *n += 1);
-                        }
-                    };
-                    Some(reorder_row(
-                        ctx,
-                        index,
-                        title,
-                        subtitle,
-                        movable,
-                        can_up,
-                        can_down,
-                        is_busy,
-                        move || move_item(Move::Top),
-                        move || move_item(Move::Up),
-                        move || move_item(Move::Down),
-                        move || move_item(Move::Bottom),
-                    ))
-                }))
-            },
-        )
-        .test_id("favorite-folder-order-list")
-        .flex_1()
-        .estimated_item_size(move || px(if ctx.get().is_phone() { 88. } else { 56. }));
+            close,
+            save,
+        );
+
+        let rows = reorder_list(
+            ctx,
+            "favorite-folder-order-list",
+            order,
+            rev,
+            busy,
+            error,
+            |item| (item.title.clone(), format!("{} 个视频", item.media_count)),
+        );
 
         adaptive_sheet(
             ctx,
@@ -470,63 +507,18 @@ impl Directory {
             });
         };
 
-        let header = view()
-            .flex_none()
-            .gap(px(8.))
-            .px(px(16.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(tokens::hairline)
-            .child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        label("调整顺序后点击保存同步到哔哩哔哩", 13., tokens::MUTED)
-                            .flex_1()
-                            .min_w_0(),
-                    )
-                    .child(
-                        controls::pill_button(ctx, None, "取消", || false, || false, close)
-                            .test_id("favorite-reorder-cancel")
-                            .disabled(busy),
-                    )
-                    .child(
-                        controls::button(
-                            ctx,
-                            None,
-                            move || {
-                                if busy.get() {
-                                    "正在保存…"
-                                } else {
-                                    "保存"
-                                }
-                            },
-                            ButtonVariant::Primary,
-                            || false,
-                            || false,
-                            move || {
-                                rev.get();
-                                !busy.get()
-                                    && !loading.get()
-                                    && uid.is_some()
-                                    && order.with(|o| o.is_dirty())
-                            },
-                            save,
-                        )
-                        .test_id("favorite-reorder-save"),
-                    ),
-            )
-            .child(when(
-                move || !error.with(String::is_empty),
-                move || {
-                    text(move || error.get())
-                        .test_id("favorite-reorder-error")
-                        .text_size(px(13.))
-                        .text_color(tokens::status::DANGER)
-                },
-            ));
+        let header = reorder_header(
+            ctx,
+            "调整顺序后点击保存同步到哔哩哔哩",
+            busy,
+            error,
+            move || {
+                rev.get();
+                !busy.get() && !loading.get() && uid.is_some() && order.with(|o| o.is_dirty())
+            },
+            close,
+            save,
+        );
 
         let content = dynamic(move || {
             if loading.get() {
@@ -541,55 +533,15 @@ impl Directory {
                     fetch_all,
                 );
             }
-            view().flex_1().min_h_0().child(
-                list(
-                    move || {
-                        rev.get();
-                        order.with(|o| o.items.len())
-                    },
-                    move |at| {
-                        view().w_full().child(dynamic(move || {
-                            rev.get();
-                            let index = at.index();
-                            let is_busy = busy.get();
-                            let (title, subtitle, can_up, can_down) = order.with(|o| {
-                                let item = o.items.get(index)?;
-                                Some((
-                                    item.title.clone(),
-                                    item.subtitle.clone(),
-                                    o.can_move(index, Move::Up),
-                                    o.can_move(index, Move::Down),
-                                ))
-                            })?;
-                            let move_item = move |dir: Move| {
-                                if !busy.get_untracked()
-                                    && order.with(|o| o.apply(index, dir)).is_some()
-                                {
-                                    error.set(String::new());
-                                    rev.update(|n| *n += 1);
-                                }
-                            };
-                            Some(reorder_row(
-                                ctx,
-                                index,
-                                title,
-                                subtitle,
-                                true,
-                                can_up,
-                                can_down,
-                                is_busy,
-                                move || move_item(Move::Top),
-                                move || move_item(Move::Up),
-                                move || move_item(Move::Down),
-                                move || move_item(Move::Bottom),
-                            ))
-                        }))
-                    },
-                )
-                .test_id("favorite-resource-order-list")
-                .flex_1()
-                .estimated_item_size(move || px(if ctx.get().is_phone() { 88. } else { 56. })),
-            )
+            view().flex_1().min_h_0().child(reorder_list(
+                ctx,
+                "favorite-resource-order-list",
+                order,
+                rev,
+                busy,
+                error,
+                |item| (item.title.clone(), item.subtitle.clone()),
+            ))
         });
 
         adaptive_sheet(

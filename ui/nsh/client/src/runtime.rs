@@ -55,6 +55,10 @@ impl Executor for InlineExecutor {
 }
 
 pub trait LocalStore: Send + Sync {
+    fn webdav(&self) -> Option<&dyn crate::backup::ServerStore> {
+        None
+    }
+
     fn load_settings(&self) -> Result<Value, RequestError>;
     fn save_settings(&self, value: &Value) -> Result<(), RequestError>;
     fn read_asset(&self, asset: Asset, slot: Slot) -> Result<Vec<u8>, RequestError>;

@@ -33,7 +33,7 @@ use media_core::{
         MobileDecodePath, MobileEnhancementProfile, MobilePerformanceGuard, MobilePlatform,
         MobileVideoContext, Mode, Options, OutputOptions, OverloadSeverity, Phase, Start, Status,
         SuperResolution, VideoCommand, VideoOptions, Volume, clamp_audio_delay_ms,
-        session::{Reporter, Updates},
+        session::{OutputGate, Reporter, Updates},
     },
     source::{AudioCandidates, LocalMedia, LocalTracks, Media, MediaCandidate, Source},
 };
@@ -465,6 +465,23 @@ impl MobileEnhancement {
             self.context.source = source;
         }
         self.refresh_output_from_mpv(mpv);
+        self.apply_video_info(&info, speed);
+    }
+
+    fn refresh_from_status(&mut self, mpv: &Mpv, status: &Status) {
+        if self.requested == SuperResolution::Off {
+            return;
+        }
+        self.refresh_output_from_mpv(mpv);
+        if let Some(video) = status.info.as_ref().and_then(|info| info.video.as_ref()) {
+            if let Some(size) = status.display_size.or(video.resolution) {
+                self.context.source = Some(size);
+            }
+            self.apply_video_info(video, status.speed);
+        }
+    }
+
+    fn apply_video_info(&mut self, info: &media_core::playback::VideoStreamInfo, speed: f64) {
         let speed = if speed.is_finite() && speed > 0. {
             speed
         } else {
@@ -486,40 +503,6 @@ impl MobileEnhancement {
                 self.update_decode_from_hwdec(Some(name.as_str()));
             }
             None => {}
-        }
-    }
-
-    fn refresh_from_status(&mut self, mpv: &Mpv, status: &Status) {
-        if self.requested == SuperResolution::Off {
-            return;
-        }
-        self.refresh_output_from_mpv(mpv);
-        let speed = if status.speed.is_finite() && status.speed > 0. {
-            status.speed
-        } else {
-            1.
-        };
-        if let Some(video) = status.info.as_ref().and_then(|info| info.video.as_ref()) {
-            if let Some(size) = status.display_size.or(video.resolution) {
-                self.context.source = Some(size);
-            }
-            self.context.effective_fps = video.source_fps.or(Some(30.)).map(|fps| fps * speed);
-            self.context.range = video.color.dynamic_range;
-            self.context.bit_depth = video.color.bit_depth;
-            self.context.rgb = video.color.matrix.as_deref() == Some("rgb")
-                || video.color.pixel_format.as_deref().is_some_and(|fmt| {
-                    fmt.starts_with("rgb")
-                        || fmt.starts_with("bgr")
-                        || fmt.starts_with("rgba")
-                        || fmt.starts_with("bgra")
-                });
-            match video.hardware_decoder.as_ref() {
-                Some(HardwareDecoder::Software) => self.decode = MobileDecodePath::Software,
-                Some(HardwareDecoder::Hardware(name)) => {
-                    self.update_decode_from_hwdec(Some(name.as_str()));
-                }
-                None => {}
-            }
         }
     }
 
@@ -780,6 +763,7 @@ impl VideoOutput for Direct<'_> {
 }
 
 struct Work {
+    gate: OutputGate,
     target: platform::Target,
     request: Request,
     commands: mpsc::Receiver<Command>,
@@ -815,6 +799,7 @@ static IDLE: Mutex<Option<IdleWorker>> = Mutex::new(None);
 
 impl Worker {
     fn start(
+        gate: OutputGate,
         target: platform::Target,
         request: Request,
         commands: mpsc::Receiver<Command>,
@@ -828,6 +813,7 @@ impl Worker {
             })
             .unwrap_or_default();
         let work = Box::new(Work {
+            gate,
             target,
             request,
             commands,
@@ -929,6 +915,7 @@ fn run(work: Box<Work>) -> Result<(), String> {
         job.request,
         job.commands,
         job.reporter,
+        job.gate,
     );
     #[cfg(target_os = "android")]
     loop {
@@ -939,6 +926,7 @@ fn run(work: Box<Work>) -> Result<(), String> {
             job.request,
             job.commands,
             job.reporter.clone(),
+            job.gate,
         ) {
             failed(&job.reporter, reason);
             return Ok(());
@@ -974,6 +962,7 @@ fn play<'a>(
     request: Request,
     commands: mpsc::Receiver<Command>,
     reporter: Arc<Reporter<()>>,
+    gate: OutputGate,
 ) -> Result<(), String> {
     let (output, gain) = request.output();
     session.set_gain(gain);
@@ -1014,7 +1003,7 @@ fn play<'a>(
         title: "GiliGili".into(),
         initial_read_ahead: None,
         relay: None,
-        gate: Default::default(),
+        gate,
     };
     let enhancement = MobileEnhancement::new(
         mpv,
@@ -1035,6 +1024,8 @@ fn play<'a>(
 }
 
 struct Player {
+    gate: OutputGate,
+    levels: Option<async_channel::Receiver<f32>>,
     commands: mpsc::Sender<Command>,
     worker: Worker,
     updates: Updates<()>,
@@ -1051,14 +1042,18 @@ fn open(target: platform::Target, request: Request) -> i64 {
     let (mut updates, reporter) = Updates::channel();
     let reporter = Arc::new(reporter);
     reporter.begin_attempt();
-    let Some(worker) = Worker::start(target, request, receiver, reporter) else {
+    let gate = OutputGate::default();
+    let Some(worker) = Worker::start(gate.clone(), target, request, receiver, reporter) else {
         return 0;
     };
+    gate.wake_worker_on_change(worker.handle.thread().clone());
     updates.wake_worker_on_close(worker.handle.thread().clone());
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     PLAYERS.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Player {
+            gate,
+            levels: None,
             commands,
             worker,
             updates,
@@ -1068,6 +1063,22 @@ fn open(target: platform::Target, request: Request) -> i64 {
         },
     );
     id
+}
+
+fn audio_level(id: i64, enabled: bool) -> Option<f32> {
+    let mut players = PLAYERS.lock().unwrap_or_else(|e| e.into_inner());
+    let player = players.get_mut(&id)?;
+    if !enabled {
+        if player.levels.take().is_some() {
+            player.worker.handle.thread().unpark();
+        }
+        return None;
+    }
+    player
+        .levels
+        .get_or_insert_with(|| player.gate.subscribe_levels())
+        .try_recv()
+        .ok()
 }
 
 fn control(id: i64, op: i32, value: i64) {

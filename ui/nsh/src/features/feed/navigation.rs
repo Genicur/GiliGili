@@ -1,6 +1,6 @@
 use super::*;
 use crate::kit::{
-    navigation::{RailItem, RailPlacement, Reselect, destinations},
+    navigation::{RailBadge, RailItem, RailPlacement, Reselect, destinations},
     tabs::{ScrollableTabs, TabItem},
 };
 use nsh_client::preferences::navigation::Navigation;
@@ -903,7 +903,15 @@ impl Browser {
                 RailItem {
                     value,
                     profile: (value == Primary::Mine).then(|| self.mine_state.rail_profile()),
-                    unread: (value == Primary::Notifications).then_some(self.notices.total),
+                    unread: match value {
+                        Primary::Notifications => {
+                            Some(RailBadge::Notifications(self.notices.total))
+                        }
+                        Primary::Social if self.shell.family == UiFamily::Phone => {
+                            Some(RailBadge::Updates(self.updates.count))
+                        }
+                        _ => None,
+                    },
                     reselect: (reselect
                         && matches!(
                             value,
@@ -1103,6 +1111,332 @@ mod tests {
     use crate::policy::{DeviceKind, Inset, UiContext};
 
     #[component]
+    fn TimelineNavigation() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let b = browser(shell);
+            b.route
+                .set(social::start(true, nsh_client::social::Filter::Video));
+            b.display(sample_page(1).into(), Load::Open);
+            b.scrolled(320.);
+            b.anchor.replace(4);
+            crate::host::on_event(crate::host::KEY, move |value| match value.as_str() {
+                Some("updates") => b.updates.count.set(128),
+                Some("switch") => shell.identity_epoch.update(|epoch| *epoch += 1),
+                _ => {}
+            });
+            view()
+                .size_full()
+                .child(text(move || {
+                    if b.load.with(FeedLoad::needs_sign_in)
+                        && b.anchor.get() == 0
+                        && b.route.with(social::phone_index) == Some(1)
+                    {
+                        "刷新完成"
+                    } else {
+                        "动态列表"
+                    }
+                }))
+                .child(b.rail(true, computed(|| false)))
+        })
+    }
+
+    #[test]
+    fn phone_timeline_reselect_returns_to_top_and_refreshes_the_current_filter()
+    -> Result<(), String> {
+        let (_dir, mut ui) = start_harness::<TimelineNavigation>(320., 720., 320)?;
+        ui.wait_for("id:rail-social")?;
+        ui.send_host_event(crate::host::KEY, json!("updates"))?;
+        ui.wait_for("id:rail-social >> text:99+")?;
+        let badge = ui
+            .screen()
+            .layout("id:rail-unread")?
+            .ok_or("missing badge")?
+            .bounds;
+        assert!(badge.size.height <= px(14.) && badge.size.width <= px(24.));
+        ui.press("id:rail-social")?;
+        ui.wait_for("text:刷新完成")?;
+        ui.screen().id("id:rail-social >> text:99+")?;
+        ui.send_host_event(crate::host::KEY, json!("switch"))?;
+        ui.wait_for_gone("id:rail-unread", Duration::from_secs(1))?;
+        Ok(())
+    }
+
+    #[component]
+    fn CardPlayback() -> impl IntoElement {
+        card_fixture::<false>()
+    }
+
+    #[component]
+    fn PortraitCardPlayback() -> impl IntoElement {
+        card_fixture::<true>()
+    }
+
+    fn card_fixture<const PORTRAIT: bool>() -> impl IntoElement {
+        crate::with_shell(|shell| {
+            let aspect = PORTRAIT.then_some(9. / 16.);
+            let b = browser(shell);
+            b.route.set(Browse::Home(Home::Recommended));
+            let mut page = sample_page(1);
+            page.items.extend(sample_page(2).items);
+            page.items[0].cover = Some("https://i0.hdslb.com/bfs/archive/cover.jpg".into());
+            b.display(page.into(), Load::Open);
+            kit::back::root(
+                view().size_full(),
+                shell.ui_ctx,
+                move || b.detail.is_open(),
+                || false,
+            )
+            .child(
+                view()
+                    .child(b.video_card(|| 0, card::Slot::Standalone, false))
+                    .child(view().test_id("no-cover").child(b.video_card(
+                        || 1,
+                        card::Slot::Standalone,
+                        false,
+                    ))),
+            )
+            .child(dynamic(move || {
+                b.detail.is_open().then(|| {
+                    untracked(|| detail::phone_tests::render_upload(shell, b.detail, b, aspect))
+                        .absolute()
+                        .inset_0()
+                })
+            }))
+        })
+    }
+
+    const CARD: &str = "id:video-card >> nth=0";
+
+    fn card_harness<C: Component>(
+        width: f32,
+        height: f32,
+    ) -> Result<(mobile_client::IsolatedProcessGuard, nsh_testing::Headless), String>
+    where
+        C::Props: Default,
+    {
+        let (dir, mut ui) = super::super::space_dm_test::start_harness_observed::<C>(
+            nsh_engine::Clock::manual(std::time::SystemTime::UNIX_EPOCH),
+            width,
+            height,
+            390,
+            |_, _| {},
+        )?;
+        ui.pause_clock()?;
+        Ok((dir, ui))
+    }
+
+    fn open_card(ui: &mut nsh_testing::Headless, card: &str) -> Result<(), String> {
+        ui.wait_for(card)?;
+        ui.press(card)?;
+        ui.wait_for("id:native-player")
+    }
+
+    fn first_frame(width: u32, height: u32) -> serde_json::Value {
+        json!({
+            "id": 1, "phase": "ready", "foreground": true, "firstFrame": true,
+            "durationMs": 300000, "positionMs": 0, "width": width, "height": height
+        })
+    }
+
+    #[test]
+    fn phone_card_opens_without_waiting_for_a_frame() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<PortraitCardPlayback>(390., 844.)?;
+        open_card(&mut ui, CARD)?;
+        let player = ui.screen().id("id:native-player")?;
+        ui.screen().id("id:opening-card")?;
+        ui.run_for(Duration::from_millis(300))?;
+        assert!(!ui.screen().matches("id:opening-card")?);
+        ui.screen().id("id:player-exit-fullscreen")?;
+        ui.screen().id("id:first-frame-fade")?;
+        ui.native_event("id:native-player", "status", first_frame(0, 0))?;
+        ui.run_for(Duration::from_millis(40))?;
+        ui.screen().id("id:first-frame-fade")?;
+        ui.run_for(Duration::from_millis(120))?;
+        assert!(!ui.screen().matches("id:first-frame-fade")?);
+        assert_eq!(ui.screen().id("id:native-player")?, player);
+        ui.back()?;
+        ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+        ui.screen().id(CARD)?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_preserves_aspect_and_reveals_video_during_expansion() -> Result<(), String> {
+        use std::sync::{Arc, Mutex};
+        let (_dir, mut ui) = card_harness::<CardPlayback>(390., 844.)?;
+        let graph = Arc::new(Mutex::new(nsh_core::animation::Animator::default()));
+        let observer = graph.clone();
+        ui.observe(move |_, batch| {
+            if let Ok(mut animator) = observer.lock() {
+                for item in &batch.items {
+                    animator.apply(item);
+                }
+            }
+        });
+        open_card(&mut ui, CARD)?;
+        let player = ui.screen().id("id:native-player")?;
+        let window = ui.screen().id("id:card-window")?;
+        let page = ui.screen().id("id:detail")?;
+        let mut animator = graph.lock().map_err(|_| "animation graph")?.clone();
+        animator.tick(0.);
+        animator.tick(0.08);
+        let mut scales = [None; 3];
+        animator.write(
+            |id| (id == window || id == page).then_some(id),
+            |id, values, _| {
+                if id == window {
+                    scales[0] = values.transform[2];
+                    scales[1] = values.transform[3];
+                } else {
+                    scales[2] = values.transform[0];
+                }
+            },
+        );
+        let [Some(x), Some(y), Some(correction)] = scales else {
+            return Err(format!("missing scale {scales:?}"));
+        };
+        assert!(x > 0. && x < 1. && y > 0. && y < 1.);
+        assert!((x - y * correction).abs() < 0.001);
+        ui.run_for(Duration::from_millis(50))?;
+        ui.native_event(
+            "id:native-player",
+            "status",
+            json!({
+                "id": 1, "phase": "buffering", "foreground": true, "firstFrame": false,
+                "width": 1080, "height": 1920
+            }),
+        )?;
+        assert_eq!(
+            ui.screen()
+                .layout("id:detail-player-surface")?
+                .ok_or("missing player")?
+                .bounds
+                .size
+                .height,
+            px(844.)
+        );
+        ui.screen().id("id:first-frame-fade")?;
+        ui.native_event("id:native-player", "status", first_frame(1080, 1920))?;
+        ui.run_for(Duration::from_millis(50))?;
+        ui.native_event("id:native-player", "status", first_frame(1080, 1920))?;
+        ui.run_for(Duration::from_millis(100))?;
+        ui.screen().id("id:opening-card")?;
+        assert!(!ui.screen().matches("id:first-frame-fade")?);
+        ui.run_for(Duration::from_millis(100))?;
+        assert!(!ui.screen().matches("id:opening-card")?);
+        assert_eq!(ui.screen().id("id:native-player")?, player);
+        ui.screen().id("id:player-exit-fullscreen")?;
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_cancels_loading_and_opens_landscape_inline() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<CardPlayback>(390., 844.)?;
+        open_card(&mut ui, CARD)?;
+        ui.press("id:opening-card")?;
+        ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+        open_card(&mut ui, CARD)?;
+        assert_inline_opening(&mut ui)
+    }
+
+    #[test]
+    fn landscape_phone_expands_the_card_into_the_split_player() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<CardPlayback>(844., 390.)?;
+        open_card(&mut ui, CARD)?;
+        assert_inline_opening(&mut ui)
+    }
+
+    #[test]
+    fn landscape_phone_expands_to_fullscreen_when_rotation_is_enabled() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<CardPlayback>(844., 390.)?;
+        ui.send_host_event("giligili.canRotate", json!(true))?;
+        open_card(&mut ui, CARD)?;
+        ui.native_event("id:native-player", "status", first_frame(1920, 1080))?;
+        ui.run_for(Duration::from_millis(300))?;
+        assert!(!ui.screen().matches("id:opening-card")?);
+        ui.screen().id("id:player-exit-fullscreen")?;
+        Ok(())
+    }
+
+    fn assert_inline_opening(ui: &mut nsh_testing::Headless) -> Result<(), String> {
+        let player = ui.screen().id("id:native-player")?;
+        ui.native_event("id:native-player", "status", first_frame(1920, 1080))?;
+        ui.run_for(Duration::from_millis(300))?;
+        assert!(!ui.screen().matches("id:opening-card")?);
+        ui.screen().id("id:phone-detail")?;
+        assert_eq!(ui.screen().id("id:native-player")?, player);
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_releases_the_feed_on_playback_error() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<CardPlayback>(390., 844.)?;
+        open_card(&mut ui, CARD)?;
+        ui.native_event(
+            "id:native-player",
+            "status",
+            json!({
+                "id": 1, "phase": "error", "foreground": true, "error": "播放失败"
+            }),
+        )?;
+        ui.run_for(Duration::from_millis(300))?;
+        assert!(!ui.screen().matches("id:first-frame-fade")?);
+        assert!(!ui.screen().matches("id:opening-card")?);
+        ui.screen().id("id:phone-detail")?;
+        Ok(())
+    }
+
+    #[test]
+    fn background_during_card_opening_allows_another_card_after_return() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<CardPlayback>(390., 844.)?;
+        open_card(&mut ui, CARD)?;
+        ui.run_for(Duration::from_millis(60))?;
+        ui.set_environment("background", |e| e.lifecycle = Lifecycle::Background)?;
+        ui.set_environment("foreground", |e| e.lifecycle = Lifecycle::Active)?;
+        assert!(!ui.screen().matches("id:opening-card")?);
+        ui.back()?;
+        ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+        open_card(&mut ui, "id:no-cover >> id:video-card")?;
+        ui.native_event("id:native-player", "status", first_frame(1920, 1080))?;
+        ui.run_for(Duration::from_millis(300))?;
+        assert!(!ui.screen().matches("id:opening-card")?);
+        assert!(!ui.screen().matches("id:first-frame-fade")?);
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_rotation_clears_the_overlay_without_replacing_playback() -> Result<(), String> {
+        let (_dir, mut ui) = card_harness::<CardPlayback>(390., 844.)?;
+        open_card(&mut ui, CARD)?;
+        let player = ui.screen().id("id:native-player")?;
+        ui.run_for(Duration::from_millis(80))?;
+        ui.screen().id("id:opening-card")?;
+        ui.set_viewport(Size::new(px(844.), px(390.)))?;
+        ui.wait_for_gone("id:opening-card", Duration::from_secs(1))?;
+        assert_eq!(ui.screen().id("id:native-player")?, player);
+        Ok(())
+    }
+
+    #[test]
+    fn phone_card_handles_missing_cover_and_reduced_motion() -> Result<(), String> {
+        for (card, reduce) in [("id:no-cover >> id:video-card", false), (CARD, true)] {
+            let (_dir, mut ui) = card_harness::<CardPlayback>(390., 844.)?;
+            ui.set_environment("reduce motion", |env| env.reduce_motion = reduce)?;
+            open_card(&mut ui, card)?;
+            assert_eq!(ui.screen().matches("id:opening-card")?, !reduce);
+            ui.native_event("id:native-player", "status", first_frame(1080, 1920))?;
+            if !reduce {
+                ui.run_for(Duration::from_millis(300))?;
+            }
+            assert!(!ui.screen().matches("id:first-frame-fade")?);
+            ui.press("id:player-exit-fullscreen")?;
+            ui.wait_for_gone("id:native-player", Duration::from_secs(1))?;
+            ui.screen().id(card)?;
+        }
+        Ok(())
+    }
+
+    #[component]
     fn VideoHome() -> impl IntoElement {
         crate::with_shell(|shell| {
             let b = browser(shell);
@@ -1128,7 +1462,7 @@ mod tests {
             });
             view().size_full().child(dynamic(move || {
                 if b.detail.is_open() {
-                    untracked(|| detail::phone_tests::render_upload(shell, b.detail, b))
+                    untracked(|| detail::phone_tests::render_upload(shell, b.detail, b, None))
                 } else {
                     assert!(matches!(b.route.get(), Browse::Home(_)));
                     assert_eq!(b.offset.get(), 320.);

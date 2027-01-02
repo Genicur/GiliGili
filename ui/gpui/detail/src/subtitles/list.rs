@@ -117,6 +117,17 @@ impl Matches {
 
 fn read_transcript(file: SubtitleFile) -> Result<Arc<Transcript>, RequestError> {
     const LIMIT: u64 = 16 * 1024 * 1024;
+    let parse = |source: &str, format| {
+        if source.len() as u64 > LIMIT {
+            return Err(RequestError::Unavailable("字幕超过列表可读取的 16 MiB".into()));
+        }
+        Transcript::parse(source, format)
+            .map(Arc::new)
+            .map_err(|message| RequestError::InvalidResponse(message.into()))
+    };
+    if let Some(source) = file.text() {
+        return parse(source, TranscriptFormat::WebVtt);
+    }
     let path = file.path();
     let format = match path
         .extension()
@@ -132,12 +143,7 @@ fn read_transcript(file: SubtitleFile) -> Result<Arc<Transcript>, RequestError> 
     File::open(path)
         .and_then(|file| file.take(LIMIT + 1).read_to_string(&mut source))
         .map_err(|error| RequestError::Unavailable(format!("无法读取字幕文本。{error}")))?;
-    if source.len() as u64 > LIMIT {
-        return Err(RequestError::Unavailable("字幕超过列表可读取的 16 MiB".into()));
-    }
-    Transcript::parse(&source, format)
-        .map(Arc::new)
-        .map_err(|message| RequestError::InvalidResponse(message.into()))
+    parse(&source, format)
 }
 
 fn align_playback(scroll: &ListState, index: usize) {
@@ -1084,5 +1090,51 @@ mod tests {
         assert_eq!(hits.step(false), Some(0));
         assert_eq!(Matches::find(&data, "不存在").unwrap().step(false), None);
         assert_eq!(data.full_text(), "你好 A+B a+b\nAAAB\na+b");
+    }
+
+    #[test]
+    fn read_transcript_reads_memory_vtt_without_touching_filesystem() {
+        let virtual_path = std::path::PathBuf::from("/nonexistent-virtual-dir/browser-vtt-1.vtt");
+        let vtt = "WEBVTT\n\n00:00.000 --> 00:01.500\n第一句\n\n00:02.000 --> 00:03.500\n第二句\n";
+
+        let unbacked = SubtitleFile::Vtt(Arc::new(virtual_path.clone()));
+        assert!(matches!(read_transcript(unbacked), Err(RequestError::Unavailable(_))));
+
+        let memory = SubtitleFile::MemoryVtt { path: Arc::new(virtual_path), text: Arc::from(vtt) };
+        let transcript = read_transcript(memory).unwrap();
+        assert_eq!(transcript.cues().len(), 2);
+        assert_eq!(transcript.cues()[0].text(), "第一句");
+        assert_eq!(transcript.cues()[1].text(), "第二句");
+    }
+
+    #[test]
+    fn read_transcript_rejects_oversized_and_invalid_memory_vtt() {
+        let path = Arc::new(std::path::PathBuf::from("/browser-vtt-limit.vtt"));
+        let oversized = SubtitleFile::MemoryVtt {
+            path: path.clone(),
+            text: Arc::from("a".repeat(16 * 1024 * 1024 + 1)),
+        };
+        assert!(matches!(read_transcript(oversized), Err(RequestError::Unavailable(_))));
+
+        let invalid = SubtitleFile::MemoryVtt { path, text: Arc::from("not a valid webvtt file") };
+        assert!(matches!(read_transcript(invalid), Err(RequestError::InvalidResponse(_))));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn read_transcript_still_reads_local_and_temp_vtt_files_from_disk() {
+        use std::io::Write as _;
+
+        let mut srt = tempfile::Builder::new().suffix(".srt").tempfile().unwrap();
+        write!(srt, "1\n00:00:00,500 --> 00:00:01,500\n本地 SRT\n").unwrap();
+        let srt_transcript = read_transcript(SubtitleFile::Local(srt.path().to_path_buf())).unwrap();
+        assert_eq!(srt_transcript.cues().len(), 1);
+        assert_eq!(srt_transcript.cues()[0].text(), "本地 SRT");
+
+        let mut vtt = tempfile::Builder::new().suffix(".vtt").tempfile().unwrap();
+        write!(vtt, "WEBVTT\n\n00:00.000 --> 00:02.000\n临时 VTT\n").unwrap();
+        let vtt_transcript = read_transcript(SubtitleFile::Vtt(Arc::new(vtt.into_temp_path()))).unwrap();
+        assert_eq!(vtt_transcript.cues().len(), 1);
+        assert_eq!(vtt_transcript.cues()[0].text(), "临时 VTT");
     }
 }

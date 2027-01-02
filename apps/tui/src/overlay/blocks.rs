@@ -273,9 +273,7 @@ impl Blocks {
         if self.danmaku {
             let tick_ms = (self.now / BLOCK_TICK_MS) * BLOCK_TICK_MS;
             let style = self.timeline.style;
-            let reserved = if active_caption
-                .is_some_and(|(layout, _, _)| !matches!(layout.position, CaptionPosition::Top))
-            {
+            let reserved = if active_caption.is_some_and(|(layout, _, _)| !layout.is_top()) {
                 caption_rows
             } else {
                 0
@@ -479,10 +477,11 @@ mod tests {
         assert_eq!(blocks_color(0xff0000), Color::Rgb(255, 0, 0));
         assert_eq!(blocks_color(0x00ff00), Color::Rgb(0, 255, 0));
         assert_eq!(blocks_color(0xffff00), Color::Rgb(255, 255, 0));
-        let Color::Rgb(r, g, b) = blocks_color(0x0000ff) else {
-            panic!("expected rgb");
-        };
-        assert!(b == 255 && r < 60 && g < 60, "blue should remain vibrant: ({r},{g},{b})");
+        let blue = blocks_color(0x0000ff);
+        assert!(
+            matches!(blue, Color::Rgb(r, g, 255) if r < 60 && g < 60),
+            "blue should remain vibrant: {blue:?}"
+        );
         assert_eq!(blocks_color(0x000000), Color::Rgb(176, 176, 176));
     }
 
@@ -659,6 +658,23 @@ mod tests {
         let trailing_y2 = row_of(&buf2, '后').ok_or("missing trailing scroll at 3500ms")?;
         assert_eq!(trailing_y1, trailing_y2);
         assert_eq!(row_of(&buf2, '二'), Some(17));
+
+        overlay.set_layout(
+            CaptionLayout {
+                position: CaptionPosition::Bottom,
+                custom: Some(0.15),
+                ..Default::default()
+            },
+            0,
+        );
+        let mut buf3 = Buffer::empty(area);
+        if let Some(blocks) = overlay.blocks(3500) {
+            blocks.draw_cached(&mut buf3, area, &mut cache);
+        }
+        assert_eq!(row_of(&buf3, '后'), Some(trailing_y1));
+        assert_eq!(row_of(&buf3, '字'), Some(3));
+        assert_eq!(row_of(&buf3, '一'), Some(19));
+        assert_eq!(row_of(&buf3, '二'), Some(18));
         Ok(())
     }
 }

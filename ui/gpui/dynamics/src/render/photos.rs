@@ -8,12 +8,74 @@ use gpui_kit::{
     prelude::*,
     px,
 };
+use ui_core::dynamics::preview;
 use ui_kit::{
     gallery::pictures,
     ui::{self, Palette},
 };
 
-use super::card::{Layout, preview_row, preview_text_width};
+use super::card::{Layout, preview_slot};
+
+fn preview_row(text: Div, media: impl IntoElement, media_first: bool, scale: f32) -> Div {
+    let row = div()
+        .flex()
+        .flex_auto()
+        .items_stretch()
+        .min_w_0()
+        .gap(px(preview::PHOTO_GAP * scale));
+    let text = text.flex_1();
+    let row = if media_first {
+        row.child(media).child(text)
+    } else {
+        row.child(text).child(media)
+    };
+    div().flex().flex_col().min_w_0().gap_2().child(row)
+}
+
+pub(super) struct CaptionPhoto {
+    layout: Photos,
+    repost: bool,
+    gallery: Arc<[Picture]>,
+    images: ui::ListImages,
+    id: DynamicId,
+    scale: f32,
+    palette: Palette,
+}
+
+impl CaptionPhoto {
+    pub(super) fn quote(self, text: Div) -> Div {
+        self.images.clear();
+        let slot = preview_slot(self.layout.height, move |width, height| {
+            let photo = self.layout.fit_quote(width, height, self.scale);
+            let tile = photo.thumbnail(self.gallery, 0, self.id, self.palette, Some(&self.images));
+            preview_row(text, tile.flex_none(), true, self.scale).h(px(height))
+        });
+        div().flex().flex_col().min_w_0().gap_2().child(slot)
+    }
+
+    pub(super) fn compose(self, body: gpui_kit::AnyElement, lines: usize, content_scale: f32) -> Div {
+        let text = div().flex().flex_col().min_w_0().child(body);
+        let layout = self.layout;
+        self.images.clear();
+        let tile = move |photo: Photos| {
+            photo.thumbnail(self.gallery, 0, self.id, self.palette, Some(&self.images))
+        };
+        if self.repost || lines > 2 {
+            let layout = if lines <= 2 {
+                layout.fit(layout.width, preview::REPOST_PHOTO_HEIGHT * content_scale, content_scale)
+            } else {
+                layout
+            };
+            return preview_row(text, tile(layout).flex_none(), false, self.scale).flex_auto();
+        }
+        text.flex_auto()
+            .gap_2()
+            .child(preview_slot(layout.height, move |width, height| {
+                let photo = layout.fit(width, height, content_scale);
+                div().child(tile(photo))
+            }))
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Photos {
@@ -50,7 +112,7 @@ impl Photos {
             2 | 4 => 2,
             _ => 3,
         };
-        let side = mode.pairs_media(has_text, available, content_scale);
+        let compact = mode == Layout::Grid;
         let mut preview = Self {
             width: available,
             height: available / aspect,
@@ -59,14 +121,13 @@ impl Photos {
             gap,
             crop: false,
             tall: false,
-            beside: side,
+            beside: compact && has_text && available >= 480. * content_scale,
             mode,
         };
-        let compact = mode == Layout::Grid;
         if mode == Layout::Quote {
             preview.visible = 1;
             preview.columns = 1;
-            preview.width = available.min(96. * content_scale);
+            preview.width = available.min(preview::QUOTE_PHOTO_MIN * content_scale);
             preview.height = preview.width;
             preview.crop = true;
             preview.beside = has_text;
@@ -98,7 +159,7 @@ impl Photos {
                     preview.width = (available * 0.44).min(320. * content_scale);
                     180.
                 } else {
-                    252.
+                    preview::PHOTO_HEIGHT
                 };
                 preview.width = preview.width.min(limit * content_scale * ratio);
             } else {
@@ -124,13 +185,42 @@ impl Photos {
         self.beside
     }
 
+    pub(super) fn caption(
+        self,
+        card: &crate::snapshot::CardContent<'_>,
+        scale: f32,
+        palette: Palette,
+    ) -> CaptionPhoto {
+        CaptionPhoto {
+            layout: self,
+            repost: card.post.original.is_some(),
+            gallery: card.pictures().clone(),
+            images: card.images().clone(),
+            id: card.post.id,
+            scale,
+            palette,
+        }
+    }
+
+    fn fit_quote(self, width: f32, height: f32, scale: f32) -> Self {
+        let side = preview::quote_photo_side(width / scale, height / scale) * scale;
+        Self { width: side, height: side, ..self }
+    }
+
+    fn fit(mut self, width: f32, height: f32, scale: f32) -> Self {
+        let aspect = self.width / self.height;
+        self.height = height.min(preview::PHOTO_HEIGHT * scale).min(width / aspect);
+        self.width = self.height * aspect;
+        self
+    }
+
     fn cell_width(self) -> f32 {
         ((self.width + self.gap) / self.columns as f32 - self.gap).max(1.)
     }
 
     pub(super) fn text_width(self, available: f32, scale: f32) -> f32 {
         if self.beside {
-            preview_text_width(available, self.width, scale)
+            (available - self.width - preview::PHOTO_GAP * scale).max(1.)
         } else {
             available
         }
@@ -264,6 +354,8 @@ mod tests {
             .ok_or("missing photo layout")?;
         assert!(grid.beside && !grid.crop && grid.height <= 190.);
         assert!(grid.text_width(880., 1.) > 440.);
+        let fitted = grid.fit(288., 500., 1.);
+        assert!((fitted.width - 288.).abs() < 0.01 && (fitted.height - 162.).abs() < 0.01);
         let narrow = Photos::layout(&landscape, Layout::Grid, true, 320., 1., 1.)
             .ok_or("missing photo layout")?;
         assert!(!narrow.beside && !narrow.crop && narrow.width <= 320.);
@@ -279,7 +371,7 @@ mod tests {
             let quote = Photos::layout(&album, Layout::Quote, true, 580., 1., 1.)
                 .ok_or("missing photo layout")?;
             assert!(quote.beside && quote.height <= 100.);
-            assert_eq!(quote.visible, 1);
+            assert_eq!(quote.fit_quote(580., 260., 1.).visible, 1);
             let feed = Photos::layout(&album, Layout::Feed, true, 630., 1., 1.)
                 .ok_or("missing photo layout")?;
             assert_eq!(feed.visible, count.min(9));

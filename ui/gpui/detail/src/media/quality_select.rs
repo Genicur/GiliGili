@@ -166,7 +166,7 @@ pub(super) fn video_choices(
     let automatic = QualityChoice {
         action: QualityAction::Video(None),
         label: if selected.is_none() {
-            let track = &streams.catalog.video[streams.selection.video];
+            let track = &streams.catalog.video[view.displayed_selection(streams).video];
             format!("自动 · {}", video_label(track.quality, &track.label)).into()
         } else {
             "自动".into()

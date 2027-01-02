@@ -10,7 +10,8 @@ pub enum PlaybackLayout {
     Theater,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PlaybackSurface {
     Video,
     Bangumi,
@@ -83,7 +84,7 @@ impl SidebarWidths {
             .filter(|w| (design::PLAYER_DRAWER_MIN..=design::PLAYER_DRAWER_MAX).contains(w));
     }
 
-    pub fn is_navigation_expanded(self) -> bool {
+    fn is_navigation_expanded(self) -> bool {
         self.navigation
             .is_some_and(|w| (Self::RAIL_MIN..=Self::RAIL_MAX).contains(&w))
     }

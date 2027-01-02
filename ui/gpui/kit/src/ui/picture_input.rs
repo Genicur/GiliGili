@@ -79,7 +79,7 @@ impl PictureSource {
             image::ImageFormat::Jpeg => (ImageFormat::Jpeg, image.bytes),
             image::ImageFormat::WebP => (ImageFormat::Webp, image.bytes),
             _ => {
-                let decoded = image::load_from_memory(&image.bytes)
+                let decoded = ui_core::export::decode_bounded_local_image(&image.bytes)
                     .map_err(|error| format!("无法读取剪贴板图片。{error}"))?;
                 let mut output = std::io::Cursor::new(Vec::new());
                 decoded
@@ -196,6 +196,16 @@ mod tests {
             assert_eq!((decoded.width(), decoded.height()), (2, 3));
             drop(submission);
             assert!(!path.exists());
+        }
+    }
+
+    #[test]
+    fn clipboard_images_reject_disallowed_formats_and_oversized_headers() {
+        let ico_header = vec![0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x10, 0x10];
+        let exr_header = vec![0x76, 0x2f, 0x31, 0x01, 0x02, 0x00, 0x00, 0x00];
+        for bytes in [ico_header, exr_header] {
+            let image = Image::from_bytes(ImageFormat::Ico, bytes);
+            assert!(PictureInput::Image(image).prepare().is_err());
         }
     }
 }

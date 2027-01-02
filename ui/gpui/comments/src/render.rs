@@ -32,10 +32,10 @@ use gpui_kit::{
 };
 use url::Url;
 
+use ui_model::comments as format;
 use super::{
     CommentsView, Id, Panel, Thread, ThreadMode,
     compose::{Destination, Editor, MAX_PICTURES, Picker, SendOrigin, can_submit_comment, emote_url},
-    format,
     sent::{Filter, Sent},
 };
 use ui_core::{
@@ -64,8 +64,6 @@ const COMMENT_GAP: f32 = 12.;
 const SIDEBAR_COMMENT_GAP: f32 = 10.;
 const COMMENT_PADDING: f32 = 14.;
 const SIDEBAR_COMMENT_PADDING: f32 = 10.;
-const REPLY_INDENT: Rems = rem(AVATAR_SIZE + COMMENT_GAP);
-const SIDEBAR_REPLY_INDENT: Rems = rem(SIDEBAR_AVATAR_SIZE + SIDEBAR_COMMENT_GAP);
 #[cfg(test)]
 const REPLY_TEXT_INDENT: Rems = rem(REPLY_AVATAR_SIZE + REPLY_GAP);
 const TREE_INDENT: Rems = rem(60.);
@@ -76,7 +74,6 @@ const SCROLLBAR_GUTTER: Pixels = px(ui::theme::SCROLLBAR_TRACK_WIDTH);
 const THREAD_PADDING: Rems = rem(12.);
 const PAGE_PADDING: Rems = rems(1.);
 const COMMENTS_MAX_WIDTH: Pixels = px(ui_core::preferences::DEFAULT_COMMENT_WIDTH);
-const BODY_MAX_WIDTH: Rems = rem(720.);
 const COMMENT_SORTS: [Sort; 2] = [Sort::Hot, Sort::New];
 pub(super) const INLINE_REPLY_LIMIT: usize = 12;
 
@@ -265,7 +262,7 @@ impl Render for CommentsView {
                             ),
                         )
                         .when(self.episodes_open, |body| {
-                            let width = f32::from(self.content_width(window));
+                            let width = f32::from(self.content_width(window.rem_size()));
                             let scale = ui::scale(window);
                             let columns = (width / (160. * scale)).floor().clamp(1., 5.) as u16;
                             let grid = ui::grid::CardGrid::fit(width, 6. * scale, columns);
@@ -333,7 +330,7 @@ impl Render for CommentsView {
 }
 
 impl CommentsView {
-    pub(super) fn content_width(&self, window: &Window) -> Pixels {
+    pub(super) fn content_width(&self, rem_size: Pixels) -> Pixels {
         let width = px(self.width);
         if self.scroll.presentation == super::CommentsPresentation::PlayerSidebar {
             return (width - SCROLLBAR_GUTTER).clamp(px(1.), COMMENTS_MAX_WIDTH);
@@ -344,7 +341,7 @@ impl CommentsView {
         let width = if self.content.source().is_none() {
             width
         } else {
-            width - PAGE_PADDING.to_pixels(window.rem_size()) * 2.
+            width - PAGE_PADDING.to_pixels(rem_size) * 2.
         };
         width.clamp(px(1.), COMMENTS_MAX_WIDTH)
     }
@@ -551,7 +548,7 @@ impl CommentsView {
             .flex_col()
             .gap_3()
             .child(header)
-            .child(self.editor(Destination::Main, self.content_width(window), window, cx))
+            .child(self.editor(Destination::Main, self.content_width(window.rem_size()), window, cx))
             .children(self.notice.as_ref().map(|notice| {
                 div()
                     .text_sm()
@@ -584,7 +581,8 @@ impl CommentsView {
 
     fn main_rows(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let thread = self.inline_thread();
-        self.sync_feed(window.rem_size());
+        let rem_size = window.rem_size();
+        self.sync_feed(rem_size);
         let count = self.feed_layout.len();
         let status = match &self.sent.filter {
             Filter::Loading { .. } => {
@@ -645,7 +643,7 @@ impl CommentsView {
                 .flex()
                 .flex_col()
                 .children(thread.filter(|thread| !self.feed_layout.contains_id(thread.root)).map(
-                    |thread| self.thread_panel(thread, true, self.content_width(window), window, cx),
+                    |thread| self.thread_panel(thread, true, self.content_width(rem_size), window, cx),
                 ))
                 .when(count > 0, |rows| rows.child(self.virtual_feed(window, cx)))
                 .children(status)
@@ -718,14 +716,14 @@ impl CommentsView {
         cx: &Context<Self>,
     ) -> AnyElement {
         let in_sidebar = self.scroll.presentation == super::CommentsPresentation::PlayerSidebar;
-        let (indent, padding) = if in_sidebar {
-            (SIDEBAR_REPLY_INDENT, SIDEBAR_COMMENT_PADDING)
+        let padding = if in_sidebar {
+            SIDEBAR_COMMENT_PADDING
         } else {
-            (REPLY_INDENT, COMMENT_PADDING)
+            COMMENT_PADDING
         };
         let active = self.inline_thread().filter(|thread| thread.root == row.id);
-        let width = self.content_width(window);
-        let left = indent.to_pixels(window.rem_size());
+        let width = self.content_width(window.rem_size());
+        let left = comment_indent(in_sidebar).to_pixels(window.rem_size());
         let has_replies = self.can_open_replies(row);
         let content = div()
             .id(("comment-row", row.id.get()))
@@ -938,7 +936,6 @@ impl CommentsView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .max_w(BODY_MAX_WIDTH)
                     .text_color(rgb(palette.ink))
                     .overflow_hidden()
                     .when(inline, |text| text.max_h(line_height * 2.))
@@ -1157,8 +1154,7 @@ impl CommentsView {
         let avatar = rem(avatar_rem).to_pixels(rem_size);
         let gap = rem(gap_rem).to_pixels(rem_size);
         let tree_indent = tree_text_indent(depth > 0, rem_size);
-        let text_width =
-            (width - avatar - gap - tree_indent).clamp(px(1.), BODY_MAX_WIDTH.to_pixels(rem_size));
+        let text_width = (width - avatar - gap - tree_indent).max(px(1.));
         let font_size = comment_font(in_sidebar, is_reply).to_pixels(rem_size);
         let lines = usize::from(self.prefs.fold_lines);
         let body = format::comment_body(
@@ -1317,7 +1313,6 @@ impl CommentsView {
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .max_w(BODY_MAX_WIDTH)
                 .gap_1()
                 .when(!message.text().trim().is_empty(), |body| {
                     let height = if is_reply {
@@ -1636,12 +1631,7 @@ impl CommentsView {
                 .child(content)
                 .child(operations)
                 .when(self.composers.replying_to(id), |body| {
-                    body.child(self.editor(
-                        Destination::Reply(id),
-                        width - avatar - gap - tree_indent,
-                        window,
-                        cx,
-                    ))
+                    body.child(self.editor(Destination::Reply(id), text_width, window, cx))
                 })
                 .children(self.row_notice.as_ref().filter(|(target, _)| *target == id).map(
                     |(_, notice)| div().text_sm().text_color(rgb(palette.accent)).child(notice.clone()),
@@ -2228,6 +2218,14 @@ fn comment_meta_text(time: &str, location: Option<&str>) -> String {
         Some(location) => format!("{time} · {location}"),
         None => time.to_owned(),
     }
+}
+
+pub(super) fn comment_indent(in_sidebar: bool) -> Rems {
+    rem(if in_sidebar {
+        SIDEBAR_AVATAR_SIZE + SIDEBAR_COMMENT_GAP
+    } else {
+        AVATAR_SIZE + COMMENT_GAP
+    })
 }
 
 fn comment_font(in_sidebar: bool, is_reply: bool) -> Rems {

@@ -84,6 +84,26 @@ impl Api {
         self.web_post(endpoint, account.cookie, csrf, signed, [])
     }
 
+    fn favorite_subscription_folder_list(
+        &self,
+        owner: NonZeroU64,
+        page: u64,
+        cookie: &HeaderValue,
+    ) -> Result<FolderList, RequestError> {
+        self.get_envelope(
+            "/x/v3/fav/folder/collected/list",
+            SITE,
+            [
+                ("up_mid", owner.to_string()),
+                ("pn", page.to_string()),
+                ("ps", PAGE_SIZE.to_string()),
+                ("platform", "web".into()),
+            ],
+            Some(cookie),
+        )?
+        .into_data()
+    }
+
     fn fetch_favorite_subscription_ids(
         &self,
         owner: NonZeroU64,
@@ -91,19 +111,7 @@ impl Api {
     ) -> Result<Arc<HashSet<SubscriptionId>>, RequestError> {
         const CONCURRENCY: usize = 6;
         let ids = collect_pages_parallel(CONCURRENCY, PAGE_SIZE, |page| {
-            let data: FolderList = self
-                .get_envelope(
-                    "/x/v3/fav/folder/collected/list",
-                    SITE,
-                    [
-                        ("up_mid", owner.to_string()),
-                        ("pn", page.to_string()),
-                        ("ps", PAGE_SIZE.to_string()),
-                        ("platform", "web".into()),
-                    ],
-                    Some(cookie),
-                )?
-                .into_data()?;
+            let data = self.favorite_subscription_folder_list(owner, page, cookie)?;
             let entries = data.list.unwrap_or_default();
             let raw_empty = entries.is_empty();
             let items = entries
@@ -448,19 +456,7 @@ impl Favorites for Api {
         page: u64,
         cookie: &HeaderValue,
     ) -> Result<SubscriptionPage, RequestError> {
-        let data: FolderList = self
-            .get_envelope(
-                "/x/v3/fav/folder/collected/list",
-                SITE,
-                [
-                    ("up_mid", owner.to_string()),
-                    ("pn", page.to_string()),
-                    ("ps", PAGE_SIZE.to_string()),
-                    ("platform", "web".into()),
-                ],
-                Some(cookie),
-            )?
-            .into_data()?;
+        let data = self.favorite_subscription_folder_list(owner, page, cookie)?;
         Ok(SubscriptionPage {
             items: data
                 .list

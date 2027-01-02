@@ -229,8 +229,12 @@ impl NativeStatus {
         self.foreground && self.output_ready() && self.state == NativeState::Playing
     }
 
+    fn video_ready(&self) -> bool {
+        self.first_frame || self.rendered_frames > 0
+    }
+
     fn output_ready(&self) -> bool {
-        self.first_frame || self.audio_ready || self.rendered_frames > 0
+        self.video_ready() || self.audio_ready
     }
 
     fn is_ready(&self) -> bool {
@@ -308,24 +312,28 @@ impl NativeStatus {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::features) enum FullscreenBack {
+    Inline,
+    Theater,
+    PreviousPage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::features) enum Presentation {
     Inline { focused: bool },
     Theater,
-    Fullscreen { return_to_theater: bool },
+    Fullscreen(FullscreenBack),
 }
 
 impl Presentation {
     pub(in crate::features) fn is_fullscreen(self) -> bool {
-        matches!(self, Self::Fullscreen { .. })
+        matches!(self, Self::Fullscreen(_))
     }
 
     pub(in crate::features) fn is_theater(self) -> bool {
         matches!(
             self,
-            Self::Theater
-                | Self::Fullscreen {
-                    return_to_theater: true
-                }
+            Self::Theater | Self::Fullscreen(FullscreenBack::Theater)
         )
     }
 
@@ -335,26 +343,17 @@ impl Presentation {
 
     fn enter_fullscreen(self) -> Self {
         match self {
-            Self::Fullscreen { return_to_theater } => Self::Fullscreen { return_to_theater },
-            Self::Theater => Self::Fullscreen {
-                return_to_theater: true,
-            },
-            Self::Inline { .. } => Self::Fullscreen {
-                return_to_theater: false,
-            },
+            Self::Fullscreen(_) => self,
+            Self::Theater => Self::Fullscreen(FullscreenBack::Theater),
+            Self::Inline { .. } => Self::Fullscreen(FullscreenBack::Inline),
         }
     }
 
     fn exit_fullscreen(self) -> Self {
         match self {
-            Self::Fullscreen {
-                return_to_theater: true,
-            } => Self::Theater,
-            Self::Fullscreen {
-                return_to_theater: false,
-            } => Self::Inline { focused: true },
-            Self::Theater => Self::Theater,
-            Self::Inline { focused } => Self::Inline { focused },
+            Self::Fullscreen(FullscreenBack::Theater) => Self::Theater,
+            Self::Fullscreen(_) => Self::Inline { focused: true },
+            Self::Theater | Self::Inline { .. } => self,
         }
     }
 }
@@ -1169,6 +1168,7 @@ pub(super) struct DrawerBookmark {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Entrance {
+    pub card_opened: Option<Instant>,
     pub animation: Option<AnimatedValue>,
     pub pending_cover: Option<Signal<bool>>,
 }
@@ -1222,6 +1222,7 @@ pub(super) struct Player {
     mode: Signal<Mode>,
     session: Signal<SessionState>,
     has_session: Memo<bool>,
+    waveform: Stored<Option<Signal<audio::Meter>>>,
     stopped_at_end: Signal<bool>,
     startup_cover: Signal<Option<String>>,
     presentation: Signal<Presentation>,
@@ -1318,9 +1319,7 @@ impl Player {
     pub(super) fn screenshot_status(self) -> &'static str {
         self.session.with_untracked(|state| match state {
             SessionState::Failed { .. } => "error",
-            SessionState::Active { native, .. }
-                if native.is_ready() && (native.first_frame || native.rendered_frames > 0) =>
-            {
+            SessionState::Active { native, .. } if native.is_ready() && native.video_ready() => {
                 "ready"
             }
             _ => "loading",
@@ -1358,13 +1357,14 @@ impl Player {
 
     pub(in crate::features) fn set_theater(self, yes: bool) {
         let next = match (self.presentation.get_untracked(), yes) {
-            (Presentation::Fullscreen { .. }, true) => {
+            (Presentation::Fullscreen(_), true) => {
                 self.set_full(false);
                 Presentation::Theater
             }
-            (Presentation::Fullscreen { .. }, false) => Presentation::Fullscreen {
-                return_to_theater: false,
-            },
+            (Presentation::Fullscreen(FullscreenBack::Theater), false) => {
+                Presentation::Fullscreen(FullscreenBack::Inline)
+            }
+            (current @ Presentation::Fullscreen(_), false) => current,
             (Presentation::Inline { .. } | Presentation::Theater, true) => Presentation::Theater,
             (Presentation::Inline { .. } | Presentation::Theater, false) => {
                 Presentation::Inline { focused: true }
@@ -1504,6 +1504,46 @@ impl Player {
         }
     }
 
+    fn first_frame_fade(self, start: Instant) -> impl IntoElement {
+        let visible = signal(true);
+        when(visible, move || {
+            let opacity = animated_value(1.);
+            let fading = stored(false);
+            effect(move || {
+                if self.has_error()
+                    || self.audio_only()
+                    || self.showing_story()
+                    || self.shell.in_pip.get()
+                    || self.with_native(|s| {
+                        s.is_some_and(|s| s.is_ended() || s.is_released() || s.is_error())
+                    })
+                {
+                    visible.set(false);
+                } else if self.with_native(|s| s.is_some_and(NativeStatus::video_ready))
+                    && !fading.replace(true)
+                {
+                    log::info!(target: "ui_nsh::features::feed", "preload open_to_frame_ms={}", start.elapsed().as_millis());
+                    if reduce_motion() {
+                        visible.set(false);
+                    } else {
+                        let fade = opacity.timing(0., 110., Easing::EaseOut);
+                        spawn(async move {
+                            fade.await;
+                            visible.set(false);
+                        });
+                    }
+                }
+            });
+            view()
+                .absolute()
+                .inset_0()
+                .test_id("first-frame-fade")
+                .pointer_events(PointerEvents::None)
+                .bg(rgb(tokens::player::CANVAS))
+                .bind_opacity(&opacity)
+        })
+    }
+
     fn has_error(self) -> bool {
         self.session.with(SessionState::is_failed)
     }
@@ -1582,6 +1622,9 @@ impl Player {
         entrance: Entrance,
         portrait_actions: impl Fn() -> (View, AnyElement) + Copy + 'static,
     ) -> View {
+        if entrance.card_opened.is_some() {
+            self.startup_cover.set(None);
+        }
         if let Some(pending) = entrance.pending_cover {
             effect(move || {
                 if pending.get()
@@ -1702,6 +1745,7 @@ impl Player {
                     .top(move || px(video.get().0))
                     .bottom(move || px(video.get().1)),
             )
+            .child(entrance.card_opened.map(|start| self.first_frame_fade(start)))
             .child(dynamic(move || {
                 self.startup_cover.get().map(|url| {
                     startup_cover(url, entrance)

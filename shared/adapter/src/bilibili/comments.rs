@@ -25,6 +25,21 @@ use self::response::{album, article, dynamic, emote_packages, list, number, page
 
 use super::{API, Api, Envelope, RequestError, SITE, api_error, http_error};
 
+pub(super) fn picture_payloads(pictures: Vec<Picture>) -> Value {
+    json!(
+        pictures
+            .into_iter()
+            .map(|picture| {
+                json!({
+                    "img_src": picture.url,
+                    "img_width": picture.width,
+                    "img_height": picture.height,
+                })
+            })
+            .collect::<Vec<_>>()
+    )
+}
+
 impl Api {
     pub(super) fn upload_picture(
         &self,
@@ -320,18 +335,7 @@ impl Comments for Api {
             fields.extend([("root", root.to_string()), ("parent", parent.to_string())]);
         }
         if !draft.pictures.is_empty() {
-            let pictures: Vec<_> = draft
-                .pictures
-                .into_iter()
-                .map(|picture| {
-                    json!({
-                        "img_src": picture.url,
-                        "img_width": picture.width,
-                        "img_height": picture.height,
-                    })
-                })
-                .collect();
-            fields.push(("pictures", json!(pictures).to_string()));
+            fields.push(("pictures", picture_payloads(draft.pictures).to_string()));
         }
         if !draft.mentions.is_empty() {
             fields.push(("at_name_to_mid", json!(draft.mentions).to_string()));

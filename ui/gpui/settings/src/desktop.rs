@@ -58,7 +58,7 @@ impl VideoAssociation {
 
 pub(crate) fn can_register_associations() -> bool {
     #[cfg(windows)]
-    return matches!(platform::package::is_packaged(), Ok(false));
+    return platform::package::require_system_integration().is_ok();
     #[cfg(not(windows))]
     platform::flatpak_id().is_none()
 }

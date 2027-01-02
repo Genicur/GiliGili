@@ -170,6 +170,7 @@ fn Fixture() -> impl IntoElement {
                                 Some(
                                     ui_nsh_widgets::VideoCard::watch_later_button(
                                         ui_model::design::WATCH_LATER_BG_ALPHA,
+                                        false,
                                         move || saved.get(),
                                         || false,
                                         move || {
@@ -543,21 +544,17 @@ fn TwoColumnDesktopParityFixture() -> impl IntoElement {
     let activate = move |_action| {};
 
     let mut video_post = sample();
-    video_post.title = String::new();
-    video_post.text = String::new();
-    video_post.media = Some(PostMedia {
-        label: "【TOP100】2026中文说唱年度个人推荐100首".into(),
-        target: Some(Target::Online(VideoLink {
+    video_post.title.clear();
+    video_post.text = "这是我今年最喜欢的作品。".into();
+    let mut video = media(
+        "【TOP100】2026中文说唱年度个人推荐100首",
+        Target::Online(VideoLink {
             id: VideoId::Av(NonZeroU64::MIN),
             part: None,
             start: None,
-        })),
-        cover: Some("https://i0.hdslb.com/video.jpg".into()),
-        duration: Some(std::time::Duration::from_secs(4109)),
-        views: Some("462".into()),
-        danmaku: Some("1".into()),
-        detail: None,
-    });
+        }),
+    );
+    video_post.media = Some(video.clone());
 
     let mut game_post = sample();
     game_post.title = String::new();
@@ -600,25 +597,34 @@ fn TwoColumnDesktopParityFixture() -> impl IntoElement {
     });
 
     let mut stretch_video_post = sample();
-    stretch_video_post.title = String::new();
-    stretch_video_post.text = String::new();
-    stretch_video_post.media = Some(PostMedia {
-        label: "西格莉卡 Sakuranbo 【鸣潮MMD】".into(),
-        target: Some(Target::Online(VideoLink {
-            id: VideoId::Av(NonZeroU64::MIN),
-            part: None,
-            start: None,
-        })),
-        cover: Some("https://i0.hdslb.com/video.jpg".into()),
-        duration: Some(std::time::Duration::from_secs(25)),
-        views: Some("2.6万".into()),
-        danmaku: Some("21".into()),
-        detail: None,
-    });
+    stretch_video_post.title.clear();
+    stretch_video_post.text.clear();
+    video.label = "西格莉卡 Sakuranbo 【鸣潮MMD】".into();
+    video.views = Some("2.6万".into());
+    video.danmaku = Some("21".into());
+    stretch_video_post.media = Some(video);
 
-    let card = |prefix: &'static str, id: &'static str, post: &PostPreview| {
+    let mut caption = sample();
+    caption.title.clear();
+    caption.pictures = reservation_post.pictures.clone();
+    let mut commentary = caption.clone();
+    commentary.text = "第一行\n第二行\n第三行".into();
+
+    let mut original = caption.clone();
+    original.reservation = reservation_post.reservation.clone();
+    let mut repost = sample();
+    repost.title.clear();
+    repost.original = Some(Box::new(original));
+    let mut illustrated = repost.clone();
+    repost.original.as_mut().unwrap().text = "图文预览\n".repeat(10);
+    illustrated.pictures = vec![Picture {
+        url: "https://i0.hdslb.com/portrait.jpg".into(),
+        size: Some((900, 1080)),
+    }];
+
+    let card = |id: &'static str, post: &PostPreview| {
         view()
-            .test_id(&format!("{prefix}-{id}"))
+            .test_id(&format!("grid-card-{id}"))
             .flex_1()
             .min_w_0()
             .flex_col()
@@ -640,149 +646,131 @@ fn TwoColumnDesktopParityFixture() -> impl IntoElement {
             ))
     };
 
+    let row = |left: View, right: View| {
+        view()
+            .w_full()
+            .flex_row()
+            .items_stretch()
+            .gap(px(14.))
+            .child(left)
+            .child(right)
+    };
     view()
         .size_full()
         .p(px(16.))
-        .flex_col()
         .gap(px(14.))
+        .child(row(card("left", &video_post), card("right", &game_post)))
+        .child(row(
+            card("sleft", &reservation_post),
+            card("sright", &stretch_video_post),
+        ))
         .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_stretch()
-                .gap(px(14.))
-                .child(card("grid-card", "left", &video_post))
-                .child(card("grid-card", "right", &game_post)),
+            row(card("caption", &caption), card("commentary", &commentary))
+                .h(px(396.))
+                .flex_none(),
         )
         .child(
-            view()
-                .w_full()
-                .flex_row()
-                .items_stretch()
-                .gap(px(14.))
-                .child(card("stretch-card", "sleft", &reservation_post))
-                .child(card("stretch-card", "sright", &stretch_video_post)),
+            row(card("repost", &repost), card("illustrated", &illustrated))
+                .h(px(550.))
+                .flex_none(),
         )
 }
 
 #[test]
-fn two_column_dynamics_aligns_card_heights_pairs_photo_beside_text_and_keeps_game_card_compact()
--> Result<(), String> {
+fn mixed_grid_keeps_attachments_and_actions_aligned() -> Result<(), String> {
     let mut cfg = EngineConfig::new(windowed_root::<TwoColumnDesktopParityFixture>());
     cfg.environment.os = Os::Android;
     cfg.viewport = Size {
         width: px(1232.),
-        height: px(900.),
+        height: px(1850.),
     };
     let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
     ui.first_render()?;
 
-    let left_card = ui
-        .screen()
-        .layout("id:grid-card-left")?
-        .ok_or("left card")?
-        .bounds;
-    let right_card = ui
-        .screen()
-        .layout("id:grid-card-right")?
-        .ok_or("right card")?
-        .bounds;
-    assert!(
-        (left_card.size.height.0 - right_card.size.height.0).abs() < 1.,
-        "left and right cards in the same row must have equal height: left={:?}, right={:?}",
-        left_card,
-        right_card
-    );
-    assert!(
-        right_card.size.height.0 < 360.,
-        "paired photo + compact game card must stay compact like desktop: {:?}",
-        right_card
-    );
+    let bounds = |id: &str| {
+        ui.screen()
+            .layout(id)?
+            .map(|node| node.bounds)
+            .ok_or_else(|| id.to_owned())
+    };
+    let left = bounds("id:grid-card-left")?;
+    let right = bounds("id:grid-card-right")?;
+    assert!((left.size.height.0 - right.size.height.0).abs() < 1.);
+    assert!(right.size.height.0 < 360., "{right:?}");
+    let left_detail = bounds("id:social-detail-left")?;
+    let right_detail = bounds("id:social-detail-right")?;
+    assert!((left_detail.origin.y.0 - right_detail.origin.y.0).abs() < 2.);
 
-    let left_detail = ui
-        .screen()
-        .layout("id:social-detail-left")?
-        .ok_or("left detail")?
-        .bounds;
-    let right_detail = ui
-        .screen()
-        .layout("id:social-detail-right")?
-        .ok_or("right detail")?
-        .bounds;
-    assert!(
-        (left_detail.origin.y.0 - right_detail.origin.y.0).abs() < 2.,
-        "action bars should align at the bottom of stretched cards: left={:?}, right={:?}",
-        left_detail,
-        right_detail
-    );
+    let caption = bounds("id:social-body-left")?;
+    let video = bounds("id:social-media-left")?;
+    assert!(video.origin.y.0 >= caption.origin.y.0 + caption.size.height.0);
+    assert!(video.size.width.0 > left.size.width.0 * 0.9);
 
-    let game_cover = ui
-        .screen()
-        .layout("id:social-cover-right")?
-        .ok_or("game cover")?
-        .bounds;
-    assert!(
-        game_cover.size.width.0 <= 121. && game_cover.size.height.0 <= 70.,
-        "game promotion attachment cover must stay compact 120x68 like desktop: {:?}",
-        game_cover
-    );
-    assert!(ui.shows("游戏"));
+    let game = bounds("id:social-cover-right")?;
+    assert!(game.size.width.0 <= 121. && game.size.height.0 <= 70.);
+    let body = bounds("id:social-body-right")?;
+    let photo = bounds("id:social-picture-right-0")?;
+    assert!(photo.origin.x.0 >= body.origin.x.0 + body.size.width.0);
+    assert!(photo.size.height.0 <= 181.);
+    assert!(ui.screen().id("id:comment-expand-dynamic-right").is_err());
 
-    let body = ui
-        .screen()
-        .layout("id:social-body-right")?
-        .ok_or("right body")?
-        .bounds;
-    let photo = ui
-        .screen()
-        .layout("id:social-picture-right-0")?
-        .ok_or("right photo")?
-        .bounds;
-    assert!(
-        photo.origin.x.0 > body.origin.x.0 + 100.,
-        "photo should pair beside text/game card in 2-column grid: body={:?}, photo={:?}",
-        body,
-        photo
-    );
-    assert!(
-        photo.size.height.0 <= 181.,
-        "paired single photo height should stay <= 180dp like desktop: {:?}",
-        photo
-    );
+    let reservation = bounds("id:dynamic-reservation-card-sleft")?;
+    let detail = bounds("id:social-detail-sleft")?;
+    assert!(reservation.origin.y.0 + reservation.size.height.0 <= detail.origin.y.0 + 1.);
+    let video_cover = bounds("id:social-cover-sright")?;
+    assert!(video_cover.size.width.0 > 240.);
+    let video_title = bounds("text:西格莉卡 Sakuranbo 【鸣潮MMD】")?;
+    let video_meta = bounds("text:播放 2.6万 · 弹幕 21")?;
+    assert!((video_title.origin.y.0 - video_cover.origin.y.0).abs() < 1.);
+    let cover_bottom = video_cover.origin.y.0 + video_cover.size.height.0;
+    let meta_bottom = video_meta.origin.y.0 + video_meta.size.height.0;
+    assert!((meta_bottom - cover_bottom).abs() < 1.);
 
+    let caption = bounds("id:social-body-caption")?;
+    let photo = bounds("id:social-picture-caption-0")?;
     assert!(
-        !ui.shows("展开全文"),
-        "5-line post should not show false expand button"
+        photo.origin.y.0 >= caption.origin.y.0 + caption.size.height.0,
+        "{caption:?}, {photo:?}"
     );
-    assert!(ui.shows("播放 2.6万 · 弹幕 21"));
+    assert!(
+        photo.size.width.0 > 300. && photo.size.height.0 <= 253.,
+        "{photo:?}"
+    );
+    assert!((photo.size.width.0 - photo.size.height.0 * 16. / 9.).abs() < 2.);
+    let commentary = bounds("id:social-body-commentary")?;
+    let beside = bounds("id:social-picture-commentary-0")?;
+    assert!(beside.origin.x.0 > commentary.origin.x.0 + 100.);
 
-    let res_bounds = ui
-        .screen()
-        .layout("id:dynamic-reservation-card-sleft")?
-        .ok_or("reservation card")?
-        .bounds;
-    let detail_bounds = ui
-        .screen()
-        .layout("id:social-detail-sleft")?
-        .ok_or("sleft detail")?
-        .bounds;
-    assert!(
-        res_bounds.origin.y.0 + res_bounds.size.height.0 <= detail_bounds.origin.y.0 + 1.,
-        "reservation card must sit above the action bar: res={:?}, detail={:?}",
-        res_bounds,
-        detail_bounds
-    );
-
-    let video_cover = ui
-        .screen()
-        .layout("id:social-cover-sright")?
-        .ok_or("sright video cover")?
-        .bounds;
-    assert!(
-        video_cover.size.width.0 > 240.,
-        "sibling video cover should scale up inside stretched slot like desktop: {:?}",
-        video_cover
-    );
+    let outer = bounds("id:social-picture-illustrated-0")?;
+    let quote = bounds("id:social-picture-repost-original-0")?;
+    let reservation = bounds("id:dynamic-reservation-card-repost")?;
+    assert!((outer.size.height.0 - 120.).abs() < 1., "{outer:?}");
+    assert!((outer.size.width.0 / outer.size.height.0 - 900. / 1080.).abs() < 0.01);
+    assert!((quote.size.height.0 - 160.).abs() < 1., "{quote:?}");
+    let toggle = "id:comment-expand-dynamic-repost-original";
+    let more = bounds(toggle)?;
+    let gap = reservation.origin.y.0 - more.origin.y.0 - more.size.height.0;
+    let preview = bounds("id:social-body-repost-original")?;
+    assert!((preview.size.height.0 - 8. * 22.).abs() < 2., "{preview:?}");
+    assert!((8.0..=32.).contains(&gap), "{gap:?}");
+    let compact = bounds("id:social-picture-illustrated-original-0")?;
+    let compact_bar = bounds("id:dynamic-reservation-card-illustrated")?;
+    let compact_gap = compact_bar.origin.y.0 - compact.origin.y.0 - compact.size.height.0;
+    assert!((8.0..=32.).contains(&compact_gap), "{compact_gap:?}");
+    let footer = bounds("id:social-detail-repost")?;
+    let other = bounds("id:social-detail-illustrated")?;
+    assert!((footer.origin.y.0 - other.origin.y.0).abs() < 2.);
+    assert!(reservation.origin.y.0 + reservation.size.height.0 <= footer.origin.y.0);
+    let height = |ui: &Headless| {
+        ui.screen()
+            .layout("id:social-body-repost-original")?
+            .map(|node| node.bounds.size.height.0)
+            .ok_or_else(|| "missing quoted body".to_string())
+    };
+    ui.press(toggle)?;
+    assert!(height(&ui)? > preview.size.height.0);
+    ui.press(toggle)?;
+    assert!((height(&ui)? - preview.size.height.0).abs() < 1.);
     Ok(())
 }
 

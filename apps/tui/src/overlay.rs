@@ -93,6 +93,13 @@ pub(crate) struct CaptionLayout {
     draggable: bool,
 }
 
+impl CaptionLayout {
+    fn is_top(self) -> bool {
+        matches!(self.position, CaptionPosition::Top)
+            || self.custom.or(self.position.fraction()).is_some_and(|c| c < 0.3)
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq)]
 pub(crate) struct CaptionBounds {
     id: i64,
@@ -450,9 +457,7 @@ impl Overlay {
         if self.layout == layout && self.subjects == subjects {
             return false;
         }
-        let prev_top = self.layout.custom.is_some_and(|c| c < 0.3);
-        let next_top = layout.custom.is_some_and(|c| c < 0.3);
-        if self.layout.position != layout.position || prev_top != next_top {
+        if self.layout.position != layout.position || self.layout.is_top() != layout.is_top() {
             self.stage = None;
         }
         self.layout = layout;
@@ -553,10 +558,7 @@ fn usable_danmaku_height(
     bottom_margin_pct: u16,
 ) -> f32 {
     let area = height * f32::from(area_pct) / 100.;
-    let usable = if !captions
-        || matches!(layout.position, CaptionPosition::Top)
-        || layout.custom.is_some_and(|c| c < 0.3)
-    {
+    let usable = if !captions || layout.is_top() {
         area
     } else {
         let margin = height * f32::from(bottom_margin_pct) / 100.;
@@ -1175,7 +1177,7 @@ mod tests {
 
     #[test]
     fn seeking_and_resizing_restore_the_current_caption_and_comment() -> Result<(), serde_json::Error> {
-        let timeline = json!({
+        let mut timeline = json!({
             "id": 7,
             "style": Style::new(&Comments::default(), false),
             "captionScale": 100,
@@ -1191,7 +1193,11 @@ mod tests {
         assert!(bounds.is_some_and(|b| b.id == 7 && b.start > 0.5));
         assert_eq!(overlay.stage.as_ref().map(|s| s.active.len()), Some(1));
         let original = pixels.clone();
+        timeline.as_object_mut().unwrap().remove("captionScale");
+        assert!(!overlay.set_timeline_for(7, &timeline.to_string())?);
+        pixels.fill(0);
         assert!(overlay.draw(&mut pixels, 320, 180, 8000).is_none());
+        assert!(pixels.iter().all(|&v| v == 0));
         assert!(overlay.stage.as_ref().is_some_and(|s| s.active.is_empty()));
         pixels.fill(0);
         assert_eq!(overlay.draw(&mut pixels, 320, 180, 2500), bounds);
@@ -1216,19 +1222,6 @@ mod tests {
         assert!(overlay.draw(&mut small, 240, 135, 2500).is_some());
         overlay.set_timeline_for(7, "")?;
         assert!(overlay.draw(&mut small, 240, 135, 2500).is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn caption_scale_defaults_to_100_when_omitted() -> Result<(), serde_json::Error> {
-        let json = json!({
-            "id": 15,
-            "style": Style::new(&Comments::default(), false),
-            "danmaku": [],
-            "subtitles": [{"startMs": 1000, "endMs": 3000, "text": "默认缩放"}]
-        });
-        let timeline: Timeline = serde_json::from_str(&json.to_string())?;
-        assert_eq!(timeline.caption_scale, 100);
         Ok(())
     }
 
@@ -1310,83 +1303,94 @@ mod tests {
         Ok(())
     }
 
+    fn last_color_row(rgb: &[u8], width: usize, channel: usize) -> Option<usize> {
+        rgb.as_chunks::<3>()
+            .0
+            .iter()
+            .rposition(|p| p[channel] > p[(channel + 1) % 3] && p[channel] > p[(channel + 2) % 3])
+            .map(|i| i / width)
+    }
+
     #[test]
-    fn custom_caption_crossing_threshold_rebuilds_stage_and_setters_report_changes()
+    fn raising_captions_frees_bottom_space_and_hiding_danmaku_keeps_captions()
     -> Result<(), serde_json::Error> {
         let mut overlay = Overlay::default();
-        assert!(!overlay.set_enabled(true, true));
-        assert!(overlay.set_enabled(false, true));
-        assert!(overlay.set_enabled(true, true));
-
+        let mut style = Style::new(&Comments::default(), false);
+        style.area = 100;
         let timeline = json!({
-            "id": 70,
-            "style": Style::new(&Comments::default(), false),
-            "danmaku": [{"timeMs": 1000, "text": "测试", "mode": "top", "own": false, "color": 0xffffff}],
-            "subtitles": [{"startMs": 1000, "endMs": 3000, "text": "字幕"}],
+            "id": 70, "style": style,
+            "danmaku": [{"timeMs": 1000, "text": "Bottom", "mode": "bottom", "own": false, "color": 0xff0000}],
+            "subtitles": [{"startMs": 1000, "endMs": 3000, "text": "Caption"}],
         });
         assert!(overlay.set_timeline_for(70, &timeline.to_string())?);
+        assert!(!overlay.set_enabled(true, true));
         let mut pixels = vec![0; 320 * 180 * 3];
-        overlay.draw(&mut pixels, 320, 180, 1500);
-        assert!(overlay.stage.is_some());
-
-        let mut layout = CaptionLayout { custom: Some(0.5), ..Default::default() };
+        let mut layout = CaptionLayout {
+            custom: Some(0.5),
+            draggable: true,
+            ..Default::default()
+        };
         assert!(overlay.set_layout(layout, 0));
         assert!(!overlay.set_layout(layout, 0));
-        assert!(overlay.stage.is_some());
+        let before = overlay.draw(&mut pixels, 320, 180, 1500).unwrap();
+        let bottom = last_color_row(&pixels, 320, 0).expect("missing bottom comment");
 
         layout.custom = Some(0.2);
         assert!(overlay.set_layout(layout, 0));
-        assert!(overlay.stage.is_none());
+        pixels.fill(0);
+        let after = overlay.draw(&mut pixels, 320, 180, 1500).unwrap();
+        assert!(after.start < before.start);
+        assert!(last_color_row(&pixels, 320, 0).is_some_and(|row| row > bottom));
+
+        assert!(overlay.set_enabled(false, true));
+        pixels.fill(0);
+        assert_eq!(overlay.draw(&mut pixels, 320, 180, 1500), Some(after));
+        assert!(last_color_row(&pixels, 320, 0).is_none());
+        assert!(pixels.iter().any(|&v| v > 0));
         Ok(())
     }
 
     #[test]
     fn letterboxed_and_pillarboxed_danmaku_stay_inside_fitted_video_rect()
     -> Result<(), serde_json::Error> {
+        let mut style = Style::new(&Comments::default(), false);
+        style.area = 100;
         let timeline = json!({
-            "id": 11,
-            "style": Style::new(&Comments::default(), false),
+            "id": 11, "style": style,
             "danmaku": [
-                {"timeMs": 1000, "text": "顶部弹幕不应出现在黑边", "mode": "top", "own": false, "color": 0xffffff},
-                {"timeMs": 1000, "text": "滚动弹幕限制在画面内", "mode": "scroll", "own": false, "color": 0xff4444},
-                {"timeMs": 1000, "text": "底部弹幕也不超出黑边", "mode": "bottom", "own": false, "color": 0x44ff44}
+                {"timeMs": 1000, "text": "Top", "mode": "top", "own": false, "color": 0xff0000},
+                {"timeMs": 1000, "text": "Scroll", "mode": "scroll", "own": false, "color": 0x0000ff},
+                {"timeMs": 1000, "text": "Bottom", "mode": "bottom", "own": false, "color": 0x00ff00}
             ],
-            "subtitles": [{"startMs": 1000, "endMs": 4000, "text": "测试字幕"}],
+            "subtitles": [{"startMs": 1000, "endMs": 4000, "text": "Caption"}],
         });
 
-        let mut letterbox = Overlay::default();
-        letterbox.set_timeline_for(11, &timeline.to_string())?;
-        letterbox.set_picture([320, 180], 0, false);
-        let mut pixels = vec![0u8; 320 * 360 * 3];
-        letterbox.draw(&mut pixels, 320, 360, 2000);
-        let top_bar = &pixels[..320 * 90 * 3];
-        let bottom_bar = &pixels[320 * 270 * 3..];
-        let inside = &pixels[320 * 90 * 3..320 * 270 * 3];
-        assert!(top_bar.iter().all(|&b| b == 0));
-        assert!(bottom_bar.iter().all(|&b| b == 0));
-        assert!(inside.iter().any(|&b| b != 0));
-
-        let mut pillarbox = Overlay::default();
-        pillarbox.set_timeline_for(11, &timeline.to_string())?;
-        pillarbox.set_picture([240, 180], 0, false);
-        let mut wide = vec![0u8; 400 * 180 * 3];
-        pillarbox.draw(&mut wide, 400, 180, 2000);
-        let mut inside_painted = false;
-        for y in 0..180usize {
-            let row = &wide[y * 400 * 3..(y + 1) * 400 * 3];
-            assert!(row[..80 * 3].iter().all(|&b| b == 0));
-            assert!(row[320 * 3..].iter().all(|&b| b == 0));
-            inside_painted |= row[80 * 3..320 * 3].iter().any(|&b| b != 0);
+        for (w, h, picture, xs, ys) in [
+            (320, 360, [320, 180], 0..320, 90..270),
+            (400, 180, [240, 180], 80..320, 0..180),
+        ] {
+            let mut overlay = Overlay::default();
+            overlay.set_timeline_for(11, &timeline.to_string())?;
+            overlay.set_picture(picture, 0, false);
+            let mut pixels = vec![16; w * h * 3];
+            overlay.draw(&mut pixels, w as u32, h as u32, 2000);
+            for (i, pixel) in pixels.as_chunks::<3>().0.iter().enumerate() {
+                let (x, y) = (i % w, i / w);
+                if !xs.contains(&x) || !ys.contains(&y) {
+                    assert_eq!(pixel, &[16; 3], "painted outside {w}x{h} video at ({x}, {y})");
+                }
+            }
+            let top = last_color_row(&pixels, w, 0).expect("missing top comment");
+            let bottom = last_color_row(&pixels, w, 1).expect("missing bottom comment");
+            assert!(top < bottom);
+            assert!(last_color_row(&pixels, w, 2).is_some(), "missing scrolling comment");
         }
-        assert!(inside_painted);
         Ok(())
     }
 
     #[test]
     fn rgb24_blitter_clips_and_sparse_spans_match_full_blit_exactly() {
-        let Some(mut src) = Pixmap::new(6, 3) else {
-            return;
-        };
+        let mut src = Pixmap::new(6, 3).unwrap();
         let samples = [
             [0, 0, 0, 0],
             [200, 100, 50, 255],
@@ -1412,80 +1416,85 @@ mod tests {
         }
         let spans = raster::compute_spans(&src);
         assert_eq!(&*spans, &[(1, 4), (0, 0), (1, 4)]);
-        let clip = VideoRect { x: 1, y: 1, width: 4, height: 3 };
-        for opacity in [0_u32, 128, 255] {
-            let mut full = vec![120u8; 8 * 5 * 3];
-            let mut sparse = vec![120u8; 8 * 5 * 3];
-            blit_premul_rgb24(&mut full, 8, 5, clip, src.as_ref(), None, 0, 1, opacity);
-            blit_premul_rgb24(&mut sparse, 8, 5, clip, src.as_ref(), Some(&spans), 0, 1, opacity);
-            assert_eq!(full, sparse, "sparse mismatch at opacity={opacity}");
+        let pixel = |buf: &[u8], x: u32, y: u32| -> [u8; 3] {
+            let off = (y as usize * 8 + x as usize) * 3;
+            [buf[off], buf[off + 1], buf[off + 2]]
+        };
+        let baseline = vec![120u8; 8 * 5 * 3];
+        let right_clip = VideoRect { x: 1, y: 1, width: 2, height: 3 };
+        let top_left_clip = VideoRect { x: 2, y: 2, width: 2, height: 2 };
+        for clip in [right_clip, top_left_clip] {
+            for opacity in [0_u32, 128, 255] {
+                let mut full = baseline.clone();
+                let mut sparse = baseline.clone();
+                blit_premul_rgb24(&mut full, 8, 5, clip, src.as_ref(), None, 0, 1, opacity);
+                blit_premul_rgb24(&mut sparse, 8, 5, clip, src.as_ref(), Some(&spans), 0, 1, opacity);
+                assert_eq!(full, sparse, "sparse mismatch at clip={clip:?} opacity={opacity}");
+                if opacity == 0 {
+                    assert_eq!(full, baseline);
+                    continue;
+                }
+                for y in 0..5u32 {
+                    for x in 0..8u32 {
+                        let inside = x >= clip.x
+                            && x < clip.x + clip.width
+                            && y >= clip.y
+                            && y < clip.y + clip.height;
+                        if !inside {
+                            assert_eq!(
+                                pixel(&full, x, y),
+                                [120, 120, 120],
+                                "painted outside {clip:?} at ({x}, {y})"
+                            );
+                        }
+                    }
+                }
+            }
         }
+        let mut opaque = baseline.clone();
+        blit_premul_rgb24(&mut opaque, 8, 5, right_clip, src.as_ref(), Some(&spans), 0, 1, 255);
+        assert_eq!(pixel(&opaque, 1, 1), [200, 100, 50]);
+        assert_eq!(pixel(&opaque, 2, 1), [160, 120, 90]);
+        assert_eq!(pixel(&opaque, 1, 2), [120, 120, 120]);
+        assert_eq!(pixel(&opaque, 3, 3), [120, 120, 120]);
+
+        let mut half = baseline.clone();
+        blit_premul_rgb24(&mut half, 8, 5, right_clip, src.as_ref(), Some(&spans), 0, 1, 128);
+        assert_eq!(pixel(&half, 1, 1), [160, 110, 85]);
+        assert_eq!(pixel(&half, 2, 1), [140, 120, 105]);
+
+        let mut clipped = baseline;
+        blit_premul_rgb24(&mut clipped, 8, 5, top_left_clip, src.as_ref(), Some(&spans), 0, 1, 255);
+        assert_eq!(pixel(&clipped, 3, 3), [255, 0, 0]);
+        assert_eq!(pixel(&clipped, 1, 1), [120, 120, 120]);
+        assert_eq!(pixel(&clipped, 1, 3), [120, 120, 120]);
     }
 
     #[test]
     fn special_dirty_rect_allocates_small_buffer_and_skips_invisible_cues()
     -> Result<(), serde_json::Error> {
         let style = Style::new(&Comments::default(), false);
-        let timeline = json!({
-            "id": 55,
-            "style": style,
-            "danmaku": [
-                {
-                    "timeMs": 1000,
-                    "text": "高级",
-                    "mode": "advanced",
-                    "own": false,
-                    "color": 0xffffff,
-                    "advanced": {
-                        "durationMs": 3000,
-                        "travelMs": 0,
-                        "delayMs": 0,
-                        "alphaStart": 1.0,
-                        "alphaEnd": 1.0,
-                        "easeIn": false,
-                        "outline": true,
-                        "rotateZ": 0.0,
-                        "horizontalScale": -1.0,
-                        "fontSize": 24,
-                        "layerSegment": 1,
-                        "layerOrder": 1,
-                        "trajectory": {
-                            "kind": "line",
-                            "fromX": 100.0, "fromXRel": false,
-                            "fromY": 80.0, "fromYRel": false,
-                            "toX": 100.0, "toXRel": false,
-                            "toY": 80.0, "toYRel": false
-                        }
-                    }
-                },
-                {
-                    "timeMs": 1000,
-                    "text": "隐藏",
-                    "mode": "advanced",
-                    "own": false,
-                    "color": 0xffffff,
-                    "advanced": {
-                        "durationMs": 3000,
-                        "travelMs": 0,
-                        "delayMs": 0,
-                        "alphaStart": 0.0,
-                        "alphaEnd": 0.0,
-                        "easeIn": false,
-                        "outline": true,
-                        "rotateZ": 0.0,
-                        "horizontalScale": 1.0,
-                        "fontSize": 24,
-                        "layerSegment": 1,
-                        "layerOrder": 2,
-                        "trajectory": {
-                            "kind": "line",
-                            "fromX": 500.0, "fromXRel": false,
-                            "fromY": 300.0, "fromYRel": false,
-                            "toX": 500.0, "toXRel": false,
-                            "toY": 300.0, "toYRel": false
-                        }
+        let cue = |text: &str, color: u32, alpha: f32, x: f32, y: f32, scale: f32, order: u32| {
+            json!({
+                "timeMs": 1000, "text": text, "mode": "advanced", "own": false, "color": color,
+                "advanced": {
+                    "durationMs": 3000, "travelMs": 0, "delayMs": 0,
+                    "alphaStart": alpha, "alphaEnd": alpha, "easeIn": false, "outline": true,
+                    "rotateZ": 0.0, "horizontalScale": scale, "fontSize": 24,
+                    "layerSegment": 1, "layerOrder": order,
+                    "trajectory": {
+                        "kind": "line",
+                        "fromX": x, "fromXRel": false, "fromY": y, "fromYRel": false,
+                        "toX": x, "toXRel": false, "toY": y, "toYRel": false
                     }
                 }
+            })
+        };
+        let timeline = json!({
+            "id": 55, "style": style,
+            "danmaku": [
+                cue("Show", 0xff0000, 1.0, 100., 80., -1., 1),
+                cue("Hide", 0x00ff00, 0.0, 500., 300., 1., 2),
             ]
         });
         let mut overlay = Overlay::default();
@@ -1500,7 +1509,8 @@ mod tests {
             .map_or(0, Vec::len);
         let full_frame_rgba = (w * h * 4) as usize;
         assert!(buf_len > 0 && buf_len < full_frame_rgba / 4, "buf_len={buf_len}");
-        assert!(rgb.iter().any(|&v| v > 0));
+        assert!(last_color_row(&rgb, w as usize, 0).is_some());
+        assert!(last_color_row(&rgb, w as usize, 1).is_none());
         Ok(())
     }
 
@@ -1521,10 +1531,10 @@ mod tests {
             .collect();
         comments.push(json!({
             "timeMs": 1000,
-            "text": "我自己发的",
-            "mode": "scroll",
+            "text": "Mine",
+            "mode": "top",
             "own": true,
-            "color": 0xffffff
+            "color": 0xff0000
         }));
         let timeline = json!({
             "id": 66,
@@ -1536,7 +1546,8 @@ mod tests {
         let mut rgb = vec![0u8; 640 * 360 * 3];
         overlay.draw(&mut rgb, 640, 360, 1050);
         let first_frame = overlay.stage.as_ref().map_or(0, |s| s.active.len());
-        assert_eq!(first_frame, MAX_RASTERS_PER_FRAME);
+        assert!(last_color_row(&rgb, 640, 0).is_some(), "own comment deferred");
+        assert!((1..=MAX_RASTERS_PER_FRAME).contains(&first_frame));
 
         overlay.draw(&mut rgb, 640, 360, 1083);
         let second_frame = overlay.stage.as_ref().map_or(0, |s| s.active.len());
@@ -1560,31 +1571,29 @@ mod tests {
         overlay.set_timeline_for(42, &first.to_string())?;
         let mut rgb = vec![0u8; 320 * 180 * 3];
         overlay.draw(&mut rgb, 320, 180, 2100);
-        let before_ptrs: Vec<*const RasterImage> = overlay
-            .stage
-            .as_ref()
-            .map(|s| s.active.iter().map(|c| Arc::as_ptr(&c.image)).collect())
-            .unwrap_or_default();
-        assert_eq!(before_ptrs.len(), 2);
+        let placements = |overlay: &Overlay| {
+            overlay
+                .stage
+                .as_ref()
+                .unwrap()
+                .active
+                .iter()
+                .map(|cue| (cue.start, cue.placement))
+                .collect::<Vec<_>>()
+        };
+        let before = placements(&overlay);
+        assert_eq!(before.iter().map(|c| c.0).collect::<Vec<_>>(), [1000, 2000]);
 
-        let second = json!({
-            "id": 42,
-            "style": style,
-            "danmaku": [
-                {"timeMs": 1000, "text": "第一条", "mode": "top", "own": false, "color": 0xffffff},
-                {"timeMs": 2000, "text": "第二条", "mode": "top", "own": false, "color": 0xffffff},
-                {"timeMs": 2500, "text": "第三条", "mode": "top", "own": false, "color": 0xffffff}
-            ]
-        });
+        let mut second = first;
+        second["danmaku"].as_array_mut().unwrap().push(json!(
+            {"timeMs": 2500, "text": "第三条", "mode": "top", "own": false, "color": 0xffffff}
+        ));
         overlay.set_timeline_for(42, &second.to_string())?;
         overlay.draw(&mut rgb, 320, 180, 2600);
-        let after_ptrs: Vec<*const RasterImage> = overlay
-            .stage
-            .as_ref()
-            .map(|s| s.active.iter().map(|c| Arc::as_ptr(&c.image)).collect())
-            .unwrap_or_default();
-        assert_eq!(after_ptrs.len(), 3);
-        assert_eq!(&after_ptrs[..2], &before_ptrs[..]);
+        let after = placements(&overlay);
+        assert_eq!(after.len(), 3);
+        assert_eq!(&after[..2], &before);
+        assert_eq!(after[2].0, 2500);
         Ok(())
     }
 
@@ -1595,7 +1604,7 @@ mod tests {
             "style": Style::new(&Comments::default(), false),
             "danmaku": [
                 {"timeMs": 1000, "text": "A", "mode": "top", "own": false, "color": 1},
-                {"timeMs": 2000, "text": "B", "mode": "top", "own": false, "color": 2},
+                {"timeMs": 2000, "text": "B", "mode": "top", "own": false, "color": 0xff0000},
                 {"timeMs": 3000, "text": "C", "mode": "top", "own": false, "color": 3}
             ]
         });
@@ -1603,10 +1612,14 @@ mod tests {
         overlay.set_timeline_for(42, &timeline.to_string())?;
         let mut rgb = vec![0; 320 * 180 * 3];
         overlay.draw(&mut rgb, 320, 180, 2100);
+        assert!(last_color_row(&rgb, 320, 0).is_some());
+        let before = rgb.clone();
         timeline["danmaku"][1]["text"] = json!("updated");
         assert!(overlay.set_timeline_for(42, &timeline.to_string())?);
         rgb.fill(0);
         overlay.draw(&mut rgb, 320, 180, 2100);
+        assert!(last_color_row(&rgb, 320, 0).is_some());
+        assert!(rgb != before, "changed comment still displays the old text");
         let mut fresh = Overlay::default();
         fresh.set_timeline_for(42, &timeline.to_string())?;
         let mut expected = vec![0; rgb.len()];
@@ -1647,11 +1660,17 @@ mod tests {
             ]
         });
         overlay.set_timeline_for(43, &earlier.to_string())?;
-        assert!(overlay.stage.is_none());
         rgb.fill(0);
         overlay.draw(&mut rgb, 320, 180, 10_000);
-        let active_count = overlay.stage.as_ref().map_or(0, |s| s.active.len());
-        assert_eq!(active_count, 2);
+        let starts: Vec<_> = overlay
+            .stage
+            .as_ref()
+            .unwrap()
+            .active
+            .iter()
+            .map(|cue| cue.start)
+            .collect();
+        assert_eq!(starts, [8000, 9500]);
         assert!(rgb.iter().any(|&v| v > 0));
         Ok(())
     }
@@ -1673,31 +1692,38 @@ mod tests {
         overlay.set_timeline_for(99, &timeline.to_string())?;
         let mut rgb = vec![0u8; 320 * 180 * 3];
         overlay.draw(&mut rgb, 320, 180, 1200);
-        let active = &overlay.stage.as_ref().map(|s| &s.active);
-        assert_eq!(active.map(|v| v.len()), Some(3));
-        if let Some(cues) = active {
-            assert!(Arc::ptr_eq(&cues[0].image, &cues[1].image));
-            assert!(!Arc::ptr_eq(&cues[0].image, &cues[2].image));
-        }
-
-        let mut cache = CueCache::default();
-        if let Some(pixmap) = Pixmap::new(32, 16) {
-            let spans = raster::compute_spans(&pixmap);
-            let pix = Arc::new(RasterImage { pixmap, spans });
-            let skey = CueStyleKey {
-                color: 0xffffff,
-                size_bits: 16.0_f32.to_bits(),
-                weight: 400,
-                stroke_bits: 1.0_f32.to_bits(),
-                width_bits: 0,
-                own: false,
-            };
-            for i in 0..320usize {
-                cache.insert(&format!("k{i}"), skey, 32.0, Arc::clone(&pix));
-            }
-            assert!(cache.count <= CUE_CACHE_MAX_ENTRIES);
-            assert!(cache.bytes <= CUE_CACHE_MAX_BYTES);
-        }
+        let cues = &overlay.stage.as_ref().unwrap().active;
+        assert_eq!(cues.len(), 3);
+        assert!(Arc::ptr_eq(&cues[0].image, &cues[1].image));
+        assert!(!Arc::ptr_eq(&cues[0].image, &cues[2].image));
         Ok(())
+    }
+
+    #[test]
+    fn cue_cache_evicts_the_least_recently_used_image_at_either_limit() {
+        let style = CueStyleKey {
+            color: 0xffffff,
+            size_bits: 16.0_f32.to_bits(),
+            weight: 400,
+            stroke_bits: 1.0_f32.to_bits(),
+            width_bits: 0,
+            own: false,
+        };
+        for width in [32, 512] {
+            let mut cache = CueCache::default();
+            let pixmap = Pixmap::new(width, 32).unwrap();
+            let spans = raster::compute_spans(&pixmap);
+            let bytes = pixmap.data().len() + std::mem::size_of_val(&*spans);
+            let limit = CUE_CACHE_MAX_ENTRIES.min(CUE_CACHE_MAX_BYTES / bytes);
+            let image = Arc::new(RasterImage { pixmap, spans });
+            for i in 0..limit {
+                cache.insert(&format!("k{i}"), style, 32., image.clone());
+            }
+            assert!(cache.get("k0", style).is_some());
+            cache.insert("new", style, 32., image.clone());
+            assert!(cache.get("k1", style).is_none());
+            assert!(cache.get("k0", style).is_some());
+            assert!(cache.get("new", style).is_some());
+        }
     }
 }

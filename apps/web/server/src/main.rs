@@ -75,12 +75,8 @@ type App = Arc<Server>;
 
 impl Server {
     fn new(options: &Options) -> Result<App, Box<dyn std::error::Error>> {
-        let accounts = match env::var_os("GILIGILI_WEB_DATA_DIR").filter(|path| !path.is_empty()) {
-            Some(path) => PathBuf::from(path).join("accounts"),
-            None => storage::web_accounts_dir()?,
-        };
         Ok(Arc::new(Self {
-            sessions: sessions::Sessions::new(accounts),
+            sessions: sessions::Sessions::from_environment()?,
             access: access::Access::new(options)?,
             assets: assets::Assets::load(options)?,
             proxy: proxy::Proxy::new()?,

@@ -5,6 +5,7 @@ mod article;
 mod bangumi_tests;
 mod collections;
 mod download;
+mod entrance;
 mod large_screen;
 mod locator;
 mod navigation;
@@ -30,7 +31,7 @@ use nsh_core::element::ImageSrc;
 use super::*;
 use crate::{
     layouts::detail::{Layout, StageHeightMode},
-    policy::{PhoneOrientation, UiFamily},
+    policy::UiFamily,
 };
 use comments::{Discussion, Interaction, Tool as CommentTool};
 use kit::{
@@ -41,8 +42,8 @@ use kit::{
     status::Notice,
     tabs::{ScrollableTabs, Swipe, TabItem, swipe_tabs},
 };
-use navigation::{Bookmark, GridLink};
-pub(super) use navigation::{DetailRoute, LaunchMode, Navigation, ReturnPath};
+use navigation::Bookmark;
+pub(super) use navigation::{DetailRoute, GridLink, LaunchMode, Navigation, ReturnPath};
 use player::{FullscreenDrawerTab, Player};
 pub(super) use strip::AudioPreview;
 use tokens::{ControlScale, TypeScale};
@@ -266,12 +267,17 @@ pub(super) fn page(
         ) if !crate::terminal() => Some(video),
         _ => None,
     };
-    let cover = opening_video.and_then(|video| browser?.upload_cover(video));
+    let from_card = nav.opening.with_untracked(Option::is_some);
+    let cover = opening_video
+        .filter(|_| !from_card)
+        .and_then(|video| browser?.upload_cover(video));
     let phone_video = opening_video.is_some() && shell.policy_untracked().is_phone();
     let next = match &launch {
         LaunchMode::Transfer(slot) => slot.borrow_mut().as_mut().and_then(|t| t.prepared.take()),
         _ => None,
     };
+    let opened_at = from_card.then(nsh_core::time::now);
+    let mut handoff = None;
     let (prepared, streams) = match (&link, next) {
         (Target::Online(video), Some(catalog::PreparedNext::Upload(upload)))
             if upload.matches(video) =>
@@ -279,12 +285,17 @@ pub(super) fn page(
             (Some(upload), None)
         }
         (Target::Series(_), Some(catalog::PreparedNext::Streams(streams))) => (None, Some(streams)),
-        _ => (browser.and_then(|b| b.take_upload(&link)), None),
+        (Target::Online(video), _) => {
+            let (ready, pending) = browser.map(|b| b.claim_upload(video)).unwrap_or_default();
+            handoff = pending;
+            (ready, None)
+        }
+        _ => (None, None),
     };
-    let opening_aspect = opening_video
+    let cached_aspect = opening_video
         .filter(|_| phone_video)
-        .and_then(|video| prepared.as_ref()?.opening_aspect(video))
-        .unwrap_or(media_core::playback::ASPECT_RATIO);
+        .and_then(|video| prepared.as_ref()?.opening_aspect(video));
+    let opening_aspect = cached_aspect.unwrap_or(media_core::playback::ASPECT_RATIO);
     let prepared = stored((prepared, streams));
     let target = stored(link);
     let follow = match &launch {
@@ -341,6 +352,12 @@ pub(super) fn page(
                 }
             },
             move |result| {
+                if let Some(start) = opened_at {
+                    log::info!(target: "ui_nsh::features::feed", "preload detail_ms={} success={}", start.elapsed().as_millis(), result.is_ok());
+                }
+                if result.is_err() {
+                    nav.finish_opening();
+                }
                 if result.is_err()
                     && let Some(strip) = nav.audio.get_untracked()
                 {
@@ -352,7 +369,14 @@ pub(super) fn page(
             },
         );
     };
-    spawn(async move { load() });
+    spawn(async move {
+        if let Some(handoff) = handoff
+            && let Some(upload) = handoff.finish().await
+        {
+            prepared.with(|value| value.0 = Some(upload));
+        }
+        load();
+    });
     let back = move || {
         if shell.policy_untracked().is_tablet() {
             nav.back_video();
@@ -396,13 +420,16 @@ pub(super) fn page(
     let ctx = shell.ui_ctx;
     #[cfg(feature = "screenshots")]
     let captured = stored(None);
-    let animation = phone_video.then(kit::transition::video_cover).flatten();
+    let animation = (phone_video && !from_card)
+        .then(kit::transition::video_cover)
+        .flatten();
     let pending_cover = (cover.is_some()
         && ctx
             .get_untracked()
             .auto_fullscreen_on_portrait(opening_aspect))
     .then(|| signal(true));
     let entrance = player::Entrance {
+        card_opened: opened_at,
         animation,
         pending_cover,
     };
@@ -415,7 +442,7 @@ pub(super) fn page(
                     url.clone(),
                     player::Entrance {
                         animation,
-                        pending_cover: None,
+                        ..Default::default()
                     },
                 )
                 .left_0()
@@ -540,6 +567,9 @@ pub(super) fn page(
                     )
                     .into_element()
             }
+            None if from_card => {
+                entrance::loading(ctx, cached_aspect, shell.can_rotate, nav, back).into_element()
+            }
             state => view()
                 .size_full()
                 .pt(move || px(ctx.get().overscan_padding().top))
@@ -593,6 +623,7 @@ pub(super) fn page(
                 .into_element(),
         }))
         .child(portrait_cover);
+    let page = nav.card_page(ctx, page);
     #[cfg(feature = "screenshots")]
     if let Some(route) = shell.screenshot_route.get() {
         return feed::screenshots::report(page, move || {
@@ -1397,14 +1428,22 @@ impl Details {
                     .aid
                     .map(app_core::links::VideoId::Av)
                     .unwrap_or_else(|| detail_ref.requested.id.clone());
+                let owner = Owner::current();
+                let actions = workspace.actions();
                 let notify_player = stored(move || player.message("已自动移出稍后再看"));
                 player.bind_watch_later_complete(move |show_hint| {
                     if !watch_later && !browser.has_watch_later_video(&bvid) {
                         return;
                     }
+                    let expected = bvid.clone();
                     browser.auto_remove_watch_later(video_id.clone(), bvid.clone(), move || {
-                        if show_hint {
-                            notify_player.try_with(|notify| notify());
+                        if owner.is_live() && this.data.get().video.bvid == expected {
+                            if let Some(panel) = actions {
+                                panel.set_watch_later(Some(false));
+                            }
+                            if show_hint {
+                                notify_player.try_with(|notify| notify());
+                            }
                         }
                     });
                 });
@@ -1497,52 +1536,25 @@ impl Details {
                 untracked(|| this.load_online_viewers());
             });
         }
-        let last_orientation = stored(None);
-        effect(move || {
-            let policy = this.shell.policy();
-            let can_rotate = this.shell.can_rotate.get();
-            if lifecycle() == Lifecycle::Background || this.shell.in_pip.get() {
-                return;
-            }
-            let Some(orientation) = policy.phone_orientation() else {
-                return;
-            };
-            let previous = last_orientation.replace(Some(orientation));
-            if previous == Some(orientation) {
-                return;
-            }
-            let manual = this.shell.take_manual_rotation();
-            untracked(|| {
-                if manual
-                    || this.player.audio_only()
-                    || keyboard_height().0 > policy.safe_area.bottom
-                    || !policy.follows_rotation(can_rotate, this.player.inline_aspect())
-                {
+        output::follow_rotation(
+            shell,
+            move || this.player.inline_aspect(),
+            move |full| {
+                if this.player.audio_only() || this.player.is_fullscreen_untracked() == full {
                     return;
                 }
-                match orientation {
-                    PhoneOrientation::Landscape => {
-                        if !this.player.is_fullscreen_untracked()
-                            && !this.player.has_error_untracked()
-                            && !this.modal_open()
-                        {
-                            this.player.set_full(true);
-                        }
+                if full {
+                    if !this.player.has_error_untracked() && !this.modal_open() {
+                        this.player.set_full(true);
                     }
-                    PhoneOrientation::Portrait => {
-                        if previous.is_some()
-                            && this.player.is_fullscreen_untracked()
-                            && !this.shell.orientation_locked_untracked()
-                            && !this.player.is_locked_untracked()
-                            && !this.player.showing_story()
-                            && !this.player.downloading.get_untracked()
-                        {
-                            this.player.set_full(false);
-                        }
-                    }
+                } else if !this.player.is_locked_untracked()
+                    && !this.player.showing_story()
+                    && !this.player.downloading.get_untracked()
+                {
+                    this.player.set_full(false);
                 }
-            });
-        });
+            },
+        );
         if tablet_upload {
             this.observe_split(sidebar);
             effect(move || {
@@ -1890,6 +1902,10 @@ impl Details {
     }
 
     fn back(self) {
+        if self.nav.opening.with_untracked(Option::is_some) {
+            self.navigate_back();
+            return;
+        }
         if self.workspace_nav_key("back") {
             return;
         }
@@ -1979,6 +1995,7 @@ impl Details {
             }
         }
         if !floating_only
+            && !was_full
             && self.workspace.phone().is_some()
             && !matches!(self.tab.get_untracked(), Tab::About | Tab::Comments)
         {
@@ -4081,7 +4098,7 @@ impl Details {
                     ctx.get(),
                     self.terminal_app_focus(self.focus.get() == Focus::Row(at.index())),
                 ) {
-                    tokens::FOCUS_FILL.rgba()
+                    tokens::FOCUS_SURFACE.rgba()
                 } else if playing() {
                     tokens::SELECTION.rgba()
                 } else {
@@ -4839,5 +4856,277 @@ mod tests {
                 && line.contains("弹幕")
         );
         assert_eq!(format_stats_line(None), "");
+    }
+
+    #[test]
+    fn detail_watch_later_auto_remove_syncs_actions_and_dedups_toggle_and_shortcut()
+    -> Result<(), String> {
+        use super::*;
+        use std::{
+            collections::VecDeque,
+            num::{NonZeroU32, NonZeroU64},
+            rc::Rc,
+            sync::{
+                Arc, Mutex,
+                atomic::{AtomicUsize, Ordering},
+            },
+            time::Duration,
+        };
+
+        use app_core::{
+            VideoDetail, VideoPart,
+            accounts::{Account, Cookies, Identity, LoginMethod, LoginRequest, Purpose, Session},
+            links::{Bvid, VideoId, VideoLink},
+        };
+        use nsh_client::{
+            Executor, Job, Queue,
+            catalog::{Detail, engagement::Status},
+        };
+        use nsh_core::platform::Os;
+        use nsh_engine::EngineConfig;
+        use nsh_testing::{Headless, windowed_root};
+        use serde_json::json;
+
+        struct WriteGateExecutor {
+            app: app_core::Application,
+            writes: Mutex<VecDeque<Job>>,
+            write_count: AtomicUsize,
+        }
+
+        impl WriteGateExecutor {
+            fn new(app: app_core::Application) -> Self {
+                Self {
+                    app,
+                    writes: Mutex::new(VecDeque::new()),
+                    write_count: AtomicUsize::new(0),
+                }
+            }
+
+            fn write_count(&self) -> usize {
+                self.write_count.load(Ordering::SeqCst)
+            }
+
+            fn pop_write(&self) -> Option<Job> {
+                self.writes
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pop_front()
+            }
+        }
+
+        impl Executor for WriteGateExecutor {
+            fn submit(&self, queue: Queue, job: Job) -> Result<(), RequestError> {
+                match queue {
+                    Queue::Write => {
+                        self.write_count.fetch_add(1, Ordering::SeqCst);
+                        self.writes
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push_back(job);
+                    }
+                    _ => job(&self.app),
+                }
+                Ok(())
+            }
+        }
+
+        #[component]
+        fn DetailWatchLaterFixture() -> impl IntoElement {
+            crate::with_shell(|shell| {
+                let uid = NonZeroU64::new(999).unwrap();
+                let aid = NonZeroU64::new(101).unwrap();
+                let bvid = Bvid::from_aid(aid).unwrap();
+                let app = shell.client.get().app().clone();
+                let session = Session::new(
+                    Account {
+                        mid: uid,
+                        name: "测试账号".into(),
+                        method: LoginMethod::Cookie,
+                    },
+                    Cookies::parse("SESSDATA=detail-test; bili_jct=detail-csrf").unwrap(),
+                    None,
+                );
+                let accounts = app.accounts().unwrap();
+                accounts.login(LoginRequest::Add, &session).unwrap();
+                accounts
+                    .select_identity(Some(Purpose::Main), Identity::Saved(uid))
+                    .unwrap();
+
+                let exec = Arc::new(WriteGateExecutor::new(app.clone()));
+                shell
+                    .client
+                    .replace(shell.client.get().with_executor(exec.clone()));
+
+                let card = Card {
+                    title: "详情稍后再看测试".into(),
+                    owner: "测试UP主".into(),
+                    owner_id: Some(NonZeroU64::MIN),
+                    duration: Some(Duration::from_secs(120)),
+                    views: None,
+                    published: None,
+                    danmaku: None,
+                    cover: None,
+                    document: None,
+                    post: None,
+                    viewed_at: None,
+                    target: Target::Online(VideoLink {
+                        id: VideoId::Av(aid),
+                        part: NonZeroU32::new(2),
+                        start: None,
+                    }),
+                    history_key: None,
+                    progress: None,
+                    badge: None,
+                };
+                let b = feed::test_watch_later_browser(shell, vec![card.clone()]);
+
+                let video = VideoDetail {
+                    bvid: bvid.clone(),
+                    aid: Some(aid),
+                    title: "详情稍后再看测试".into(),
+                    owner: "测试UP主".into(),
+                    owner_id: Some(NonZeroU64::MIN),
+                    owner_avatar: None,
+                    published_at: None,
+                    stats: None,
+                    staff: vec![],
+                    supporter: Default::default(),
+                    warning: None,
+                    description: String::new(),
+                    cover: None,
+                    collection: None,
+                    interactive: false,
+                    redirected_episode: None,
+                    parts: vec![VideoPart {
+                        number: NonZeroU32::MIN,
+                        cid: NonZeroU64::new(7001).unwrap(),
+                        title: "第一话".into(),
+                        duration: Some(Duration::from_secs(120)),
+                        display_aspect: None,
+                    }],
+                    playback: Ok(()),
+                };
+                let detail = Arc::new(Detail::upload_fixture(video));
+                let nav = Navigation::new();
+                nav.start(Target::Online(detail.requested.clone()));
+                let grid_link: GridLink = stored(Rc::new(|_, _| {}));
+                let d = Details::new(
+                    shell,
+                    detail,
+                    nav,
+                    grid_link,
+                    Some(b),
+                    None,
+                    LaunchMode::Fresh {
+                        start_audio: false,
+                        follow: None,
+                        watch_later: true,
+                    },
+                );
+                let panel = d.workspace.actions().unwrap();
+
+                let stage = signal("init");
+                on_host_event("test.detail_wl", move |step| match step.as_str().unwrap() {
+                    "trigger_auto_remove" => {
+                        panel.set_ready_for_test(Status {
+                            actor: uid,
+                            liked: false,
+                            coins: 0,
+                            favorited: false,
+                            disliked: false,
+                        });
+                        assert_eq!(panel.watch_later_state(), Some(true));
+                        d.player.trigger_watch_later_complete_for_test(true);
+                        assert_eq!(exec.write_count(), 1);
+                        assert!(b.is_watch_later_removing_bvid(&bvid));
+                        panel.toggle_watch_later(d, false);
+                        panel.toggle_watch_later(d, true);
+                        assert_eq!(exec.write_count(), 1);
+                        assert_eq!(panel.watch_later_state(), Some(true));
+                        let job = exec.pop_write().unwrap();
+                        job(&app);
+                        stage.set("auto_remove_sent");
+                    }
+                    "verify_synced_and_test_manual_lock" => {
+                        assert_eq!(panel.watch_later_state(), Some(false));
+                        assert!(!b.has_watch_later_video(&bvid));
+                        assert!(!b.is_watch_later_removing_bvid(&bvid));
+                        b.test_set_watch_later_cards(vec![card.clone()]);
+                        panel.set_watch_later(Some(true));
+                        panel.toggle_watch_later(d, false);
+                        assert_eq!(exec.write_count(), 2);
+                        assert!(b.is_watch_later_removing_bvid(&bvid));
+                        b.auto_remove_watch_later(VideoId::Bv(bvid.clone()), bvid.clone(), || {});
+                        panel.toggle_watch_later(d, true);
+                        assert_eq!(exec.write_count(), 2);
+                        drop(exec.pop_write().unwrap());
+                        stage.set("manual_failed");
+                    }
+                    "verify_manual_retry" => {
+                        assert!(!b.is_watch_later_removing_bvid(&bvid));
+                        assert_eq!(panel.watch_later_state(), Some(true));
+                        panel.toggle_watch_later(d, false);
+                        assert_eq!(exec.write_count(), 3);
+                        let job = exec.pop_write().unwrap();
+                        job(&app);
+                        stage.set("manual_retry_sent");
+                    }
+                    "verify_manual_succeeded" => {
+                        assert!(!b.is_watch_later_removing_bvid(&bvid));
+                        assert_eq!(panel.watch_later_state(), Some(false));
+                        assert!(!b.has_watch_later_video(&bvid));
+                        stage.set("done");
+                    }
+                    other => panic!("unexpected step: {other}"),
+                });
+
+                view().size_full().child(text(move || stage.get()))
+            })
+        }
+
+        let private = crate::fixture_root();
+        let root = windowed_root::<DetailWatchLaterFixture>()
+            .app_id("io.github.giligili.detail-watch-later")
+            .capabilities_json(
+                r#"{"host":["giligili.secure","giligili.environment","giligili.getEnvironment","giligili.codecs","test.detail_wl"]}"#,
+            );
+        let mut cfg = EngineConfig::new(root);
+        cfg.environment.os = Os::Android;
+        cfg.viewport = Size {
+            width: px(1280.),
+            height: px(720.),
+        };
+        cfg.support_dir = Some(private.runtime());
+        cfg.data_dir = Some(private.state());
+        cfg.host
+            .send(
+                "giligili.environment",
+                json!({
+                    "tv": true,
+                    "smallest_width_dp": 720,
+                    "secure_storage": true,
+                    "offline_replay": true,
+                    "files": private.files(),
+                    "cache": private.cache()
+                }),
+            )
+            .map_err(|e| e.to_string())?;
+        cfg.host
+            .handle("giligili.secure", |call| call.resolve(json!(true)));
+        cfg.host
+            .handle("giligili.codecs", |call| call.resolve(json!(["video/avc"])));
+        let mut ui = Headless::start(cfg).map_err(|e| e.to_string())?;
+        ui.first_render()?;
+
+        for (step, expected) in [
+            ("trigger_auto_remove", "text:auto_remove_sent"),
+            ("verify_synced_and_test_manual_lock", "text:manual_failed"),
+            ("verify_manual_retry", "text:manual_retry_sent"),
+            ("verify_manual_succeeded", "text:done"),
+        ] {
+            ui.send_host_event("test.detail_wl", json!(step))?;
+            ui.wait_for(expected)?;
+        }
+        Ok(())
     }
 }

@@ -5,14 +5,13 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::Arc,
 };
 
 use gpui_kit::{
     AnyElement, AnyView, App, AvailableSpace, Bounds, CursorStyle, Element, ElementId, FocusHandle,
     GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
-    SharedString, StyledText, Subscription, TextLayout, Window,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, SharedString,
+    StyledText, Subscription, TextLayout, Window,
     assets::IconName,
     base::{
         SelectableText, TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun,
@@ -35,7 +34,6 @@ type ImageTooltip = Rc<dyn Fn(Palette, &mut Window, &mut App) -> AnyView>;
 pub enum ImageSource {
     Url(SharedString),
     Emote(gpui_kit::ImageSource),
-    Loaded(Arc<RenderImage>),
     Icon(IconName),
 }
 
@@ -649,12 +647,10 @@ impl Element for TextElement {
             else {
                 continue;
             };
-            let loaded = match &image.source {
-                ImageSource::Url(url) => load_contained_image(url, bounds.size, window, cx),
-                ImageSource::Loaded(image) => Some(image.clone()),
-                ImageSource::Icon(_) | ImageSource::Emote(_) => continue,
+            let ImageSource::Url(url) = &image.source else {
+                continue;
             };
-            if let Some(image) = loaded {
+            if let Some(image) = load_contained_image(url, bounds.size, window, cx) {
                 let image_bounds = ObjectFit::Contain.get_bounds(bounds, image.size(0));
                 super::ImageCache::paint(bounds, image_bounds, px(0.), image, window, cx);
             }
@@ -725,7 +721,8 @@ mod tests {
 
     #[test]
     fn an_inline_emote_requests_animation_only_when_motion_is_allowed() {
-        use gpui_kit::{Context, Render, TestAppContext, TestDispatcher};
+        use std::sync::Arc;
+        use gpui_kit::{Context, Render, RenderImage, TestAppContext, TestDispatcher};
         use image::{Frame, RgbaImage, Delay};
 
         struct Message(Arc<RenderImage>);

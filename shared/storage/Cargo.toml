@@ -18,6 +18,7 @@ cosmic-text.workspace = true
 dirs.workspace = true
 http.workspace = true
 media-core.workspace = true
+mp4-track.workspace = true
 roxmltree.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

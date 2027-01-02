@@ -293,6 +293,32 @@ impl Browser {
         let initial = state.offsets.get()[rail as usize];
         let offset = signal(initial);
         let covers = shelf.covers(offset);
+        if self.shell.family == UiFamily::Phone && rail != Rail::Downloads && !crate::terminal() {
+            let links = self.preload.shelves[rail as usize];
+            let measure = Task::new();
+            effect(move || {
+                self.preload.scroll.get();
+                let range = shelf.visible_items(offset.get());
+                let height = self.shell.policy().safe_height();
+                let visible = state.rows[rail as usize].with(|rows| {
+                    range
+                        .filter_map(|i| match &rows.get(i)?.target {
+                            Target::Online(link) => Some(link.clone()),
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                });
+                measure.start(async move {
+                    timer(Duration::from_millis(80)).await;
+                    links.set(if !visible.is_empty() && shelf.on_screen(height).await {
+                        visible
+                    } else {
+                        Vec::new()
+                    });
+                });
+            });
+            cleanup(move || links.set(Vec::new()));
+        }
         let visible_cols = shelf.visible_columns();
         let nearby = covers.get_untracked();
         state.reveal.begin_row(row, items.len(), visible_cols);
@@ -318,22 +344,36 @@ impl Browser {
                 let identity = format!("{}|{}", card.target.key(), cover.as_deref().unwrap_or(""));
                 let slot = state.reveal.slot(row, i, identity, cover.is_some());
                 let entry = Video(rail, i);
-                shelf.item_revealed(
+                let tile = shelf.item_revealed(
                     &entry.id(),
                     video_item(card, cover),
                     card.preview()
                         .is_some()
                         .then_some(move || self.mine_options(rail, i)),
                     move || self.focused(Focus::Mine(entry)),
-                    move || {
+                    move |anchor| {
                         self.shell.note_touch_input();
-                        self.open_mine(entry)
+                        self.open_mine(entry);
+                        let ctx = self.shell.policy_untracked();
+                        if ctx.is_phone() && !crate::terminal() {
+                            state.rows[rail as usize].with_untracked(|rows| {
+                                if let Some(Target::Online(link)) = rows.get(i).map(|c| &c.target) {
+                                    self.detail.open_from_card(ctx, anchor, link);
+                                }
+                            });
+                        }
                     },
                     Some((
                         slot,
                         computed(move || covers.with(|window| window.contains(&i))),
                     )),
-                )
+                );
+                self.bind_preload(tile, move || {
+                    state.rows[rail as usize].with_untracked(|rows| match &rows.get(i)?.target {
+                        Target::Online(link) => Some(link.clone()),
+                        _ => None,
+                    })
+                })
             })
             .collect();
         state.reveal.flush();

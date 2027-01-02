@@ -35,6 +35,19 @@ impl Later {
         self.membership.set(None);
     }
 
+    pub(super) fn removed(self, epoch: u64, bvid: &Bvid) {
+        let current = self.membership.get_untracked();
+        if let Some((loaded, Membership::Ready(uid, mut ids))) = current
+            && loaded == epoch
+        {
+            Rc::make_mut(&mut ids).remove(bvid);
+            self.membership
+                .set(Some((epoch, Membership::Ready(uid, ids))));
+        } else {
+            self.invalidate();
+        }
+    }
+
     fn load(self, b: Browser) {
         let shell = b.shell;
         let epoch = shell.identity_epoch.get();
@@ -95,6 +108,34 @@ impl Later {
     pub(super) fn set(self, b: Browser, id: VideoId, uid: NonZeroU64, remove: bool, notify: bool) {
         let shell = b.shell;
         let epoch = shell.identity_epoch.get_untracked();
+        if remove {
+            if let Some(key) = id.bvid()
+                && self
+                    .pending
+                    .with_untracked(|keys| keys.contains_key(&(epoch, key.into_owned())))
+            {
+                return;
+            }
+            let started = b.spawn_watch_later_remove(id, Some(uid), move |result| match result {
+                Ok(()) => {
+                    if notify {
+                        b.notify("已移出稍后再看");
+                    }
+                }
+                Err(error) if error.needs_sign_in() => b.sheet.set(Some(Sheet::Account)),
+                Err(error) => b.notify(describe(&error)),
+            });
+            if !started && notify {
+                b.notify("正在移出稍后再看");
+            }
+            return;
+        }
+        if b.is_watch_later_removing_video(&id) {
+            if notify {
+                b.notify("正在移出稍后再看");
+            }
+            return;
+        }
         let Some(key) = id.bvid().map(|key| key.into_owned()) else {
             return b.notify("无法识别视频");
         };
@@ -106,19 +147,13 @@ impl Later {
             return;
         }
         self.pending.update(|keys| {
-            keys.insert(operation.clone(), !remove);
+            keys.insert(operation.clone(), true);
         });
         let client = shell.client.get();
         shell.owner.run(|| {
             spawn(async move {
                 let result = client
-                    .write(move |app| {
-                        if remove {
-                            engagement::remove_watch_later(app, &id, uid)
-                        } else {
-                            engagement::add_watch_later(app, &id, uid)
-                        }
-                    })
+                    .write(move |app| engagement::add_watch_later(app, &id, uid))
                     .await;
                 self.pending.update(|keys| {
                     keys.remove(&operation);
@@ -129,29 +164,17 @@ impl Later {
                 match result {
                     Ok(()) => {
                         let current = self.membership.get_untracked();
-                        if remove {
-                            b.watch_later_removed_video(&key);
-                        } else {
-                            b.watch_later_changed();
-                        }
+                        b.watch_later_changed();
                         if let Some((loaded, Membership::Ready(actor, mut ids))) = current
                             && loaded == epoch
                             && actor == uid
                         {
-                            if remove {
-                                Rc::make_mut(&mut ids).remove(&key);
-                            } else {
-                                Rc::make_mut(&mut ids).insert(key);
-                            }
+                            Rc::make_mut(&mut ids).insert(key);
                             self.membership
                                 .set(Some((epoch, Membership::Ready(uid, ids))));
                         }
                         if notify {
-                            b.notify(if remove {
-                                "已移出稍后再看"
-                            } else {
-                                "已加入稍后再看"
-                            });
+                            b.notify("已加入稍后再看");
                         }
                     }
                     Err(error) if error.needs_sign_in() => b.sheet.set(Some(Sheet::Account)),
@@ -161,7 +184,10 @@ impl Later {
         });
     }
 
-    pub(super) fn saved(self, epoch: u64, key: &Bvid) -> bool {
+    pub(super) fn saved(self, b: Browser, epoch: u64, key: &Bvid) -> bool {
+        if b.is_watch_later_removing_bvid_tracked(epoch, key) {
+            return false;
+        }
         self.pending.with(|items| items.get(&(epoch, key.clone())).copied()).unwrap_or_else(|| {
             self.membership.with(|state| {
                 matches!(state, Some((loaded, Membership::Ready(_, ids))) if *loaded == epoch && ids.contains(key))
@@ -172,6 +198,9 @@ impl Later {
     pub(super) fn selection(self, b: Browser, video: &VideoId) -> Option<bool> {
         let key = video.bvid()?;
         let epoch = b.shell.identity_epoch.get();
+        if b.is_watch_later_removing_bvid_tracked(epoch, key.as_ref()) {
+            return Some(false);
+        }
         if let Some(saved) = self
             .pending
             .with(|items| items.get(&(epoch, key.as_ref().clone())).copied())
@@ -201,34 +230,34 @@ impl Later {
         b: Browser,
         active_index: Option<usize>,
         video: &VideoId,
+        compact: bool,
     ) -> Option<View> {
         if !b.shell.caps.secure_storage {
             return None;
         }
         let key = stored(video.bvid()?.into_owned());
-        let saved = move || key.with(|id| self.saved(b.shell.identity_epoch.get(), id));
+        let saved = move || key.with(|id| self.saved(b, b.shell.identity_epoch.get(), id));
         let busy = move || {
+            let epoch = b.shell.identity_epoch.get();
+            let id = key.get();
             self.membership
                 .with(|state| matches!(state, None | Some((_, Membership::Loading))))
                 || self
                     .pending
-                    .with(|keys| keys.contains_key(&(b.shell.identity_epoch.get(), key.get())))
+                    .with(|keys| keys.contains_key(&(epoch, id.clone())))
+                || b.is_watch_later_removing_bvid_tracked(epoch, &id)
         };
-        let Some(index) = active_index else {
-            return Some(ui_nsh_widgets::VideoCard::watch_later_button(
-                ui_model::design::WATCH_LATER_BG_ALPHA,
-                saved,
-                busy,
-                || {},
-            ));
-        };
+        if active_index.is_some() {
+            effect(move || self.load(b));
+        }
         let video = video.clone();
-        effect(move || self.load(b));
         Some(ui_nsh_widgets::VideoCard::watch_later_button(
             ui_model::design::WATCH_LATER_BG_ALPHA,
+            compact,
             saved,
             busy,
             move || {
+                let Some(index) = active_index else { return };
                 b.shell.note_touch_input();
                 b.focus.set(Focus::Card(index));
                 self.toggle(b, video.clone(), key.get());

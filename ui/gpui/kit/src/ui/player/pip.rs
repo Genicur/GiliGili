@@ -1294,7 +1294,7 @@ impl<T: PipSource> MiniPlayer<T> {
             cx.notify();
             return;
         }
-        self.notice = match set_topmost(window, pinned, cx) {
+        self.notice = match platform::desktop::set_pip_topmost(window, pinned, cx) {
             Ok(()) => {
                 self.pinned = pinned;
                 None

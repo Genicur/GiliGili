@@ -682,11 +682,11 @@ impl SegmentColors {
         self.divider
     }
 
-    pub fn selected_border(self) -> Hsla {
+    fn selected_border(self) -> Hsla {
         self.selected_border
     }
 
-    pub fn unselected_chip_bg(self) -> Option<Hsla> {
+    fn unselected_chip_bg(self) -> Option<Hsla> {
         self.unselected_chip_bg
     }
 
@@ -824,12 +824,6 @@ fn preference_tab(
 pub struct Choice<T> {
     value: T,
     label: SharedString,
-}
-
-impl<T> Choice<T> {
-    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
-        Self { value, label: label.into() }
-    }
 }
 
 impl<T: Clone + Eq + 'static> SearchableListItem for Choice<T> {

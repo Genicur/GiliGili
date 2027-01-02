@@ -183,7 +183,7 @@ impl CardGrid {
         GridFit::new(settings.list_card_width, settings).layout(width)
     }
 
-    pub fn media_rail(width: f32, settings: &Settings) -> Self {
+    pub(in crate::ui) fn media_rail(width: f32, settings: &Settings) -> Self {
         let minimum = settings.home_card_width.saturating_mul(4) / 5;
         let grid = GridFit::new(minimum, settings).layout(width);
         Self::fit(width, grid.gap, grid.columns.min(7))
@@ -254,7 +254,7 @@ impl CardGrid {
         self.items_with_row_gap(count, height, px(self.gap), cx, item)
     }
 
-    pub fn items_with_row_gap<
+    pub(in crate::ui) fn items_with_row_gap<
         V: 'static,
         F: Fn(&mut V, usize, &gpui_kit::Context<V>) -> Option<AnyElement> + 'static,
     >(
@@ -306,7 +306,7 @@ impl CardGrid {
         }
     }
 
-    pub fn horizontal_items<V: 'static>(
+    pub(in crate::ui) fn horizontal_items<V: 'static>(
         self,
         count: usize,
         height: Pixels,
@@ -1259,10 +1259,7 @@ impl VisibleRows<'_> {
         self.render_rows(|indices, height, row| row.children(indices.map(|index| card(index, height))))
     }
 
-    pub fn render_rows(
-        &self,
-        mut cards: impl FnMut(Range<usize>, Pixels, Div) -> Div,
-    ) -> Vec<AnyElement> {
+    fn render_rows(&self, mut cards: impl FnMut(Range<usize>, Pixels, Div) -> Div) -> Vec<AnyElement> {
         let columns = usize::from(self.grid.columns);
         self.rows
             .clone()

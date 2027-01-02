@@ -16,11 +16,38 @@ pub struct Author {
     pub has_update: bool,
 }
 
-fn author_label(name: &str, person: Option<&Author>) -> String {
-    match person {
-        Some(a) if a.room.is_some() => format!("{name}，直播中，进入直播间"),
-        Some(a) if a.has_update => format!("{name}，有新动态"),
-        _ => name.to_owned(),
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FollowingAction {
+    All,
+    Posts(NonZeroU64),
+    Live(NonZeroU64),
+    More,
+    Mine,
+}
+
+impl Author {
+    pub fn primary_action(&self, large: bool) -> FollowingAction {
+        if !large && self.room.is_some() {
+            FollowingAction::Live(self.id)
+        } else {
+            FollowingAction::Posts(self.id)
+        }
+    }
+}
+
+fn author_label(name: &str, person: Option<&Author>, tv: bool) -> String {
+    let Some(person) = person else {
+        return name.to_owned();
+    };
+    let action = if tv {
+        "查看视频投稿"
+    } else {
+        "查看动态"
+    };
+    if person.has_update {
+        format!("{name}，有新动态，{action}")
+    } else {
+        format!("{name}，{action}")
     }
 }
 
@@ -30,9 +57,10 @@ pub fn following_strip(
     authors: &[Author],
     has_more: bool,
     selected: Option<NonZeroU64>,
-    focus: impl Fn(usize) -> bool + Copy + 'static,
-    press: impl Fn(usize) + Copy + 'static,
+    focus: impl Fn(FollowingAction) -> bool + Copy + 'static,
+    press: impl Fn(FollowingAction) + Copy + 'static,
 ) -> View {
+    use FollowingAction::{All, Live, Mine, More, Posts};
     if !large {
         return view().w_full().h(px(78.)).child(
             scroll()
@@ -56,7 +84,8 @@ pub fn following_strip(
                             let live = person.is_some_and(|a| a.room.is_some());
                             let update = person.is_some_and(|a| a.has_update);
                             let name = person.map_or_else(|| "全部".to_owned(), |a| a.name.clone());
-                            let focused = move || focus(index);
+                            let entry = person.map_or(All, |a| a.primary_action(false));
+                            let focused = move || focus(entry);
                             let face = view()
                                 .size(px(46.))
                                 .items_center()
@@ -98,11 +127,13 @@ pub fn following_strip(
                                 .test_id(&format!("following-{index}"))
                                 .element_ref(&reveal_focused(ctx, focused))
                                 .role(AccessibilityRole::Button)
-                                .label(author_label(&name, person))
-                                .accessibility_state(move || selection(active || focused()))
-                                .on_press(move || {
-                                    press(index);
+                                .label(if live {
+                                    format!("{name}，直播中，进入直播间")
+                                } else {
+                                    author_label(&name, person, false)
                                 })
+                                .accessibility_state(move || selection(active || focused()))
+                                .on_press(move || press(entry))
                                 .child(face)
                                 .child(
                                     text(name)
@@ -120,16 +151,47 @@ pub fn following_strip(
                 ),
         );
     }
-    let scale = ctx.get().controls().typography;
-    let tv = ctx.get_untracked().controls().layout == tokens::ControlLayout::Tv;
+    let controls = ctx.get().controls();
+    let scale = controls.typography;
+    let tv = controls.layout == tokens::ControlLayout::Tv;
+    let live_button = move |i: usize, author: &Author| {
+        let entry = Live(author.id);
+        let focused = move || focus(entry);
+        let button = view()
+            .test_id(&format!("following-live-{i}"))
+            .flex_none()
+            .min_w(px(tokens::MIN_TOUCH_TARGET))
+            .h(px(if tv { 40. } else { tokens::MIN_TOUCH_TARGET }))
+            .items_center()
+            .justify_center()
+            .element_ref(&reveal_focused(ctx, focused))
+            .role(AccessibilityRole::Button)
+            .label(format!("进入 {} 的直播间", author.name))
+            .accessibility_state(move || selection(focused()))
+            .on_press(move || press(entry))
+            .child(
+                view()
+                    .px(px(if tv { 8. } else { 3. }))
+                    .py(px(2.))
+                    .rounded(px(tokens::radius::SM))
+                    .bg(move || tokens::status::DANGER.rgba().opacity(0.12))
+                    .child(
+                        text("直播中")
+                            .number_of_lines(1)
+                            .text_size(px(if tv { scale.label } else { 12. }))
+                            .text_color(tokens::status::DANGER),
+                    ),
+            );
+        focus_chrome(button, ctx, focused, || false, tokens::radius::SM)
+    };
     let pill = move |i: usize, name: String, person: Option<&Author>, active: bool| {
-        let focused = move || focus(i);
+        let entry = person.map_or(if i == 0 { All } else { More }, |a| Posts(a.id));
+        let focused = move || focus(entry);
         let radius = if tv {
             tokens::radius::SM
         } else {
             tokens::radius::PILL
         };
-        let live = person.is_some_and(|a| a.room.is_some());
         let avatar_size = if tv { scale.body * 1.55 } else { 22. };
         let base = view()
             .test_id(&format!("following-{i}"))
@@ -142,15 +204,13 @@ pub fn following_strip(
             .px(px(if tv { 10. } else { 11. }))
             .element_ref(&reveal_focused(ctx, focused))
             .role(AccessibilityRole::Button)
-            .label(author_label(&name, person))
+            .label(author_label(&name, person, tv))
             .accessibility_state(move || selection(active || focused()))
-            .on_press(move || {
-                press(i);
-            })
+            .on_press(move || press(entry))
             .child(person.map(|person| {
                 view()
                     .child(UserCard::avatar(person.avatar.clone(), avatar_size))
-                    .child((!live && person.has_update).then(|| {
+                    .child(person.has_update.then(|| {
                         view()
                             .absolute()
                             .top_0()
@@ -173,24 +233,21 @@ pub fn following_strip(
                         .rgba()
                     })
                     .text_size(px(if tv { scale.label } else { 13. })),
-            )
-            .child(live.then(|| {
-                text("直播中")
-                    .number_of_lines(1)
-                    .text_size(px(if tv { scale.label } else { 12. }))
-                    .text_color(tokens::status::DANGER)
-            }));
-        let styled = if tv {
-            base.when(active, |v| v.bg(tokens::RAISED))
-        } else if active {
-            base.bg(tokens::SELECTION)
+            );
+        let base = focus_chrome(base, ctx, focused, move || active, radius);
+        if let Some(author) = person.filter(|a| a.room.is_some()) {
+            view()
+                .flex_none()
+                .flex_row()
+                .items_center()
+                .child(base)
+                .child(live_button(i, author))
         } else {
-            base.bg(move || tokens::SURFACE.rgba().opacity(0.85))
-        };
-        focus_chrome(styled, ctx, focused, || false, radius)
+            base
+        }
     };
-    let ghost = move |i: usize, name: String, chevron: bool| {
-        let focused = move || focus(i);
+    let ghost = move |i: usize, name: String, entry: FollowingAction| {
+        let focused = move || focus(entry);
         let base = view()
             .test_id(&format!("following-{i}"))
             .h(px(if tv { 40. } else { 32. }))
@@ -204,16 +261,14 @@ pub fn following_strip(
             .role(AccessibilityRole::Button)
             .label(name.clone())
             .accessibility_state(move || selection(focused()))
-            .on_press(move || {
-                press(i);
-            })
+            .on_press(move || press(entry))
             .child(
                 text(name)
                     .number_of_lines(1)
                     .text_color(tokens::INK)
                     .text_size(px(if tv { scale.label } else { 13. })),
             )
-            .child(chevron.then(|| icon(CHEVRON_RIGHT, 13., || tokens::MUTED.rgba())));
+            .child((entry == More).then(|| icon(CHEVRON_RIGHT, 13., || tokens::MUTED.rgba())));
         focus_chrome(base, ctx, focused, || false, tokens::radius::SM)
     };
     let show_more = tv || has_more;
@@ -269,7 +324,7 @@ pub fn following_strip(
             if tv {
                 pill(authors.len() + 1, "更多".into(), None, false)
             } else {
-                ghost(authors.len() + 1, "更多".into(), true)
+                ghost(authors.len() + 1, "更多".into(), More)
             }
         }))
         .when(!tv, |v| {
@@ -279,7 +334,7 @@ pub fn following_strip(
                 authors.len() + 1
             };
             v.child(view().w(px(1.)).h(px(16.)).bg(tokens::BORDER))
-                .child(ghost(mine_index, "我的动态".into(), false))
+                .child(ghost(mine_index, "我的动态".into(), Mine))
         })
 }
 

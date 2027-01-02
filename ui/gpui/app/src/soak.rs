@@ -421,15 +421,7 @@ pub fn run_perf(
 async fn measure(main: WeakEntity<MainView>, play: bool, cx: &mut AsyncWindowContext) -> Result<()> {
     use std::cell::Cell;
     use media_core::playback::Phase;
-    cx.update(|_, cx| ui::take_painted_covers(cx))?;
-    drawn(cx).await?;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while cx.update(|_, cx| ui::take_painted_covers(cx).is_empty())? {
-        if Instant::now() >= deadline {
-            return Err(io::Error::other("首页封面未绘制").into());
-        }
-        cx.background_executor().timer(Duration::from_millis(50)).await;
-    }
+    probes::wait_for_home(cx).await?;
     println!("home");
     let _ = io::Write::flush(&mut io::stdout());
     if !play {

@@ -21,6 +21,7 @@ unwrap_used = "deny"
 jni = "0.21.1"
 
 [dependencies]
+async-channel = "2"
 libmpv2 = "7.0.1"
 libmpv2-sys = "4.0.1"
 media-core = { path = "../../../shared/media-core", features = ["session"] }
